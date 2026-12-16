@@ -31,6 +31,18 @@ func (m *mockRepo) FindByID(id, storeID int64) (*Settlement, error) {
 	}
 	return s, m.findErr
 }
+func (m *mockRepo) FindByIDForUpdate(id, storeID int64) (*Settlement, error) {
+	return m.FindByID(id, storeID)
+}
+func (m *mockRepo) FindPayments(settlementID int64) ([]Payment, error) {
+	var out []Payment
+	for _, p := range m.payments {
+		if p.SettlementID == settlementID {
+			out = append(out, *p)
+		}
+	}
+	return out, nil
+}
 func (m *mockRepo) Create(s *Settlement) error {
 	s.ID = m.nextID
 	m.nextID++
@@ -59,6 +71,7 @@ func (m *mockRepo) ListByStore(storeID int64, status string, page, pageSize int)
 }
 
 type fakeMemberEffects struct {
+	walletRefund  int64
 	walletAmount  int64
 	pointsAmount  int64
 	spendAmount   int64
@@ -67,6 +80,11 @@ type fakeMemberEffects struct {
 
 func (f *fakeMemberEffects) WalletConsume(customerID, amount, storeID, operatorID int64, remark string) error {
 	f.walletAmount = amount
+	return nil
+}
+
+func (f *fakeMemberEffects) WalletRefund(customerID, amount, storeID, operatorID, settlementID int64, remark string) error {
+	f.walletRefund += amount
 	return nil
 }
 
@@ -343,5 +361,111 @@ func TestSettlementOpsRejectOtherStore(t *testing.T) {
 				t.Fatalf("status changed to %s", repo.settlements[1].Status)
 			}
 		})
+	}
+}
+
+func TestPayRejectsAmountDifferentFromDue(t *testing.T) {
+	for _, amount := range []int64{1, 26799, 26801, -26800} {
+		repo := newMockRepo()
+		repo.settlements[1] = &Settlement{ID: 1, StoreID: 1, Status: StatusUnpaid, TotalAmount: 26800}
+		svc := NewService(repo)
+
+		if err := svc.Pay(1, 1, amount, "cash", 3); err == nil {
+			t.Fatalf("Pay(amount=%d) should fail", amount)
+		}
+		if repo.settlements[1].Status != StatusUnpaid || len(repo.payments) != 0 {
+			t.Fatalf("amount=%d: settlement changed: %#v", amount, repo.settlements[1])
+		}
+	}
+}
+
+func TestPayWalletRequiresCustomer(t *testing.T) {
+	repo := newMockRepo()
+	repo.settlements[1] = &Settlement{ID: 1, StoreID: 1, Status: StatusUnpaid, TotalAmount: 26800}
+	members := &fakeMemberEffects{}
+	svc := NewService(repo, WithMemberEffects(members))
+
+	if err := svc.Pay(1, 1, 26800, PayWallet, 3); err == nil {
+		t.Fatal("wallet pay without a customer should fail")
+	}
+	if repo.settlements[1].Status != StatusUnpaid {
+		t.Fatalf("status = %s, want unpaid", repo.settlements[1].Status)
+	}
+}
+
+func TestRefundWalletPaymentCreditsWallet(t *testing.T) {
+	repo := newMockRepo()
+	customerID := int64(7)
+	repo.settlements[1] = &Settlement{ID: 1, StoreID: 1, CustomerID: &customerID, Status: StatusUnpaid, TotalAmount: 20000}
+	members := &fakeMemberEffects{}
+	svc := NewService(repo, WithMemberEffects(members))
+
+	if err := svc.Pay(1, 1, 20000, PayWallet, 3); err != nil {
+		t.Fatalf("Pay error = %v", err)
+	}
+	if err := svc.Refund(1, 1, 3, "顾客要求退款"); err != nil {
+		t.Fatalf("Refund error = %v", err)
+	}
+	if members.walletRefund != 20000 {
+		t.Fatalf("wallet refunded = %d, want 20000", members.walletRefund)
+	}
+}
+
+func TestRefundCashPaymentDoesNotCreditWallet(t *testing.T) {
+	repo := newMockRepo()
+	customerID := int64(7)
+	repo.settlements[1] = &Settlement{ID: 1, StoreID: 1, CustomerID: &customerID, Status: StatusUnpaid, TotalAmount: 20000}
+	members := &fakeMemberEffects{}
+	svc := NewService(repo, WithMemberEffects(members))
+
+	if err := svc.Pay(1, 1, 20000, PayCash, 3); err != nil {
+		t.Fatalf("Pay error = %v", err)
+	}
+	if err := svc.Refund(1, 1, 3, "顾客要求退款"); err != nil {
+		t.Fatalf("Refund error = %v", err)
+	}
+	if members.walletRefund != 0 {
+		t.Fatalf("wallet refunded = %d, want 0", members.walletRefund)
+	}
+}
+
+func TestRefundRejectsRedInkReversal(t *testing.T) {
+	repo := newMockRepo()
+	repo.settlements[1] = &Settlement{ID: 1, StoreID: 1, Status: StatusPaid, TotalAmount: 0, PaidAmount: -26800}
+	svc := NewService(repo)
+
+	if err := svc.Refund(1, 1, 3, "再次退款"); err == nil {
+		t.Fatal("refunding a red-ink reversal should fail")
+	}
+	if repo.settlements[1].Status != StatusPaid {
+		t.Fatalf("status = %s, want paid", repo.settlements[1].Status)
+	}
+}
+
+func TestCreateRejectsNegativeOrEmptyItems(t *testing.T) {
+	cases := map[string][]SettlementItemRequest{
+		"empty":          nil,
+		"negative price": {{SourceType: "product", Name: "猫粮", UnitPrice: -100, Quantity: 1}},
+		"negative qty":   {{SourceType: "product", Name: "猫粮", UnitPrice: 100, Quantity: -2}},
+	}
+	for name, items := range cases {
+		repo := newMockRepo()
+		svc := NewService(repo)
+		if _, err := svc.Create(CreateSettlementRequest{StoreID: 1, BizType: BizRetail, Items: items}); err == nil {
+			t.Fatalf("%s: Create should fail", name)
+		}
+		if len(repo.settlements) != 0 {
+			t.Fatalf("%s: settlement created", name)
+		}
+	}
+}
+
+func TestCreateAllowsFreeItem(t *testing.T) {
+	svc := NewService(newMockRepo())
+	s, err := svc.Create(CreateSettlementRequest{StoreID: 1, BizType: BizService, Items: []SettlementItemRequest{
+		{SourceType: "service", Name: "赠送体验", UnitPrice: 0},
+	}})
+	if err != nil || s.TotalAmount != 0 {
+		t.Fatalf("Create free item = %#v, %v", s, err)
 	}
 }

@@ -40,6 +40,12 @@ func (m *mockRepo) FindRoomByID(roomID int64) (*BoardingRoom, error) {
 	}
 	return r, m.findRoomErr
 }
+func (m *mockRepo) FindRoomForUpdate(roomID int64) (*BoardingRoom, error) {
+	return m.FindRoomByID(roomID)
+}
+func (m *mockRepo) FindOrderForUpdate(id, storeID int64) (*BoardingOrder, error) {
+	return m.FindOrderByID(id, storeID)
+}
 func (m *mockRepo) FindFreeRoom(storeID, roomTypeID int64) (*BoardingRoom, error) {
 	for _, r := range m.rooms {
 		if r.StoreID == storeID && r.RoomTypeID == roomTypeID && r.Status == RoomStatusFree {
@@ -220,7 +226,7 @@ func TestCheckOutCreatesBoardingSettlement(t *testing.T) {
 		t.Fatalf("settlement items = %#v", settlements.req.Items)
 	}
 	item := settlements.req.Items[0]
-	if item.SourceType != "boarding" || item.SourceID != 1 || item.UnitPrice != 12000 || item.Quantity != 3 {
+	if item.SourceType != "boarding_order" || item.SourceID != 1 || item.UnitPrice != 12000 || item.Quantity != 3 {
 		t.Fatalf("settlement item = %#v", item)
 	}
 	if repo.rooms[5].Status != RoomStatusCleaning {
@@ -350,5 +356,54 @@ func TestGetCareLogsRejectsOrderOfOtherStore(t *testing.T) {
 	}
 	if _, err := svc.GetCareLogs(1, 2); err != nil {
 		t.Fatalf("GetCareLogs same store error = %v", err)
+	}
+}
+
+func TestCheckInRejectsNonPositivePrice(t *testing.T) {
+	for _, price := range []int64{0, -8800} {
+		repo := newMockRepo()
+		repo.rooms[5] = &BoardingRoom{ID: 5, StoreID: 1, Code: "S05", Status: RoomStatusFree}
+		svc := NewService(repo)
+
+		if _, err := svc.CheckIn(CheckInRequest{StoreID: 1, RoomID: 5, PricePerNight: price}); err == nil {
+			t.Fatalf("price %d: CheckIn should fail", price)
+		}
+		if repo.rooms[5].Status != RoomStatusFree || len(repo.orders) != 0 {
+			t.Fatalf("price %d: room/order changed", price)
+		}
+	}
+}
+
+type recordingSettlementCreator struct{ calls int }
+
+func (r *recordingSettlementCreator) Create(req settlement.CreateSettlementRequest) (*settlement.Settlement, error) {
+	r.calls++
+	return &settlement.Settlement{ID: 500}, nil
+}
+
+func TestCheckOutUsesSettlementCreatorFromTxRunner(t *testing.T) {
+	repo := newMockRepo()
+	checkIn := time.Now().Add(-2 * 24 * time.Hour)
+	repo.orders[1] = &BoardingOrder{ID: 1, StoreID: 1, Status: StatusCheckedIn, ActualCheckIn: &checkIn, PricePerNight: 8800}
+	outside := &recordingSettlementCreator{}
+	inside := &recordingSettlementCreator{}
+	runs := 0
+	svc := NewService(repo,
+		WithSettlementCreator(outside),
+		WithTxRunner(func(fn func(Repository, SettlementCreator) error) error {
+			runs++
+			return fn(repo, inside)
+		}),
+	)
+
+	resp, err := svc.CheckOut(1, 1)
+	if err != nil {
+		t.Fatalf("CheckOut error = %v", err)
+	}
+	if runs != 1 || inside.calls != 1 || outside.calls != 0 {
+		t.Fatalf("runs=%d inside=%d outside=%d; settlement must be created through the tx", runs, inside.calls, outside.calls)
+	}
+	if resp.Order.SettlementID == nil || *resp.Order.SettlementID != 500 {
+		t.Fatalf("settlement id = %v", resp.Order.SettlementID)
 	}
 }
