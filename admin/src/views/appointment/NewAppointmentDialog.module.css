@@ -1,0 +1,155 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  overflow-y: auto;
+  padding: 48px 16px;
+  background: rgba(35, 30, 24, 0.45);
+}
+
+.dialog {
+  width: 100%;
+  max-width: 640px;
+}
+
+.field {
+  width: 100%;
+  border: 1px solid rgba(35, 30, 24, 0.12);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: white;
+  font-size: 14px;
+  color: var(--color-ink);
+}
+
+.label {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: rgba(35, 30, 24, 0.7);
+}
+
+.formGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.modeSwitch {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--color-canvas);
+}
+
+.modeSwitch button {
+  border-radius: 999px;
+  padding: 4px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.modeSwitch button[aria-pressed='true'] {
+  background: var(--color-ink);
+  color: white;
+}
+
+.results {
+  max-height: 168px;
+  overflow-y: auto;
+  border: 1px solid rgba(35, 30, 24, 0.08);
+  border-radius: 8px;
+}
+
+.resultRow {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  padding: 8px 10px;
+  font-size: 13px;
+  text-align: left;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+}
+
+.resultRow:last-child {
+  border-bottom: 0;
+}
+
+.chosen {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--color-canvas);
+  font-size: 14px;
+}
+
+.linkBtn {
+  font-size: 12px;
+  color: var(--color-coral);
+}
+
+.slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.slot {
+  border: 1px solid rgba(35, 30, 24, 0.15);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 13px;
+  background: white;
+}
+
+.slot[aria-pressed='true'] {
+  border-color: var(--color-coral);
+  background: var(--color-coral);
+  color: white;
+}
+
+.muted {
+  font-size: 13px;
+  opacity: 0.55;
+}
+
+.summary {
+  font-size: 13px;
+  color: var(--color-pine);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.primaryBtn,
+.softBtn {
+  border-radius: 8px;
+  padding: 8px 16px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.primaryBtn {
+  color: white;
+  background: var(--color-coral);
+}
+
+.softBtn {
+  background: var(--color-canvas);
+}
+
+.root button:disabled {
+  opacity: 0.6;
+}
