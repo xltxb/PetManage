@@ -25,7 +25,7 @@ type HealthRecordRequest struct {
 	PerformedAt string `json:"performed_at"`
 	NextDueAt   string `json:"next_due_at"`
 	Detail      string `json:"detail"`
-	OperatorID  int64  `json:"operator_id"`
+	OperatorID  int64  `json:"-"` // set from the JWT, never from the body
 }
 
 // WeightRecordRequest is the POST /pets/:id/weights body.

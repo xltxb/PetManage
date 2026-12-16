@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"pawprint/backend/internal/pkg/apperr"
+	"pawprint/backend/internal/pkg/authctx"
 	"pawprint/backend/internal/pkg/pagination"
 	"pawprint/backend/internal/pkg/response"
 )
@@ -30,6 +31,7 @@ func (h *Handler) Create(c *gin.Context) {
 
 	storeID, _ := c.Get("current_store_id")
 	req.StoreID = storeID.(int64)
+	req.CreatedBy = authctx.UserID(c)
 
 	a, err := h.svc.Create(req)
 	if err != nil {

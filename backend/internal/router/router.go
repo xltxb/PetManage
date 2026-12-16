@@ -1,6 +1,8 @@
 package router
 
 import (
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
@@ -39,12 +41,14 @@ func Setup(db *gorm.DB, cfg *config.Config) *gin.Engine {
 	v1 := r.Group("/api/v1")
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.Redis.Addr})
 	idem := middleware.Idempotency(rdb)
+	// Per-IP limit on credential endpoints; per-account lockout is in auth.Login.
+	loginLimit := middleware.RateLimiter(rdb, "login", 20, time.Minute)
 
 	// Auth routes (public)
 	authRepo := auth.NewRepository(db)
 	authSvc := auth.NewService(authRepo, cfg.JWT.AccessSecret, cfg.JWT.RefreshSecret)
 	authHandler := auth.NewHandler(authSvc)
-	auth.RegisterRoutes(v1, authHandler)
+	auth.RegisterRoutes(v1, authHandler, loginLimit)
 
 	// Protected routes (require JWT + store scope)
 	protected := v1.Group("")
@@ -78,9 +82,13 @@ func Setup(db *gorm.DB, cfg *config.Config) *gin.Engine {
 
 	// WeChat mini-program routes (customer-facing)
 	wxRepo := wx.NewRepository(db)
-	wxSvc := wx.NewService(wxRepo, apptSvc, wx.WithSettings(settingSvc))
+	wxSvc := wx.NewService(wxRepo, apptSvc,
+		wx.WithSettings(settingSvc),
+		// Separate key from staff tokens so the two can never be swapped.
+		wx.WithTokenSecret(cfg.JWT.AccessSecret+"|wx-customer"),
+	)
 	wxHandler := wx.NewHandler(wxSvc)
-	wx.RegisterRoutes(v1, wxHandler, idem)
+	wx.RegisterRoutes(v1, wxHandler, idem, loginLimit)
 
 	// Pet
 	petRepo := pet.NewRepository(db)

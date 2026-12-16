@@ -25,7 +25,7 @@ type CheckOutResponse struct {
 
 type CancelRequest struct {
 	Reason     string `json:"reason" binding:"required"`
-	OperatorID int64  `json:"operator_id"`
+	OperatorID int64  `json:"-"` // set from the JWT, never from the body
 }
 
 // CareLogRequest is the POST /care-logs body.
@@ -34,5 +34,5 @@ type CareLogRequest struct {
 	Status     string `json:"status" binding:"required"`
 	Note       string `json:"note"`
 	PhotoURL   string `json:"photo_url"`
-	OperatorID int64  `json:"operator_id"`
+	OperatorID int64  `json:"-"` // set from the JWT, never from the body
 }

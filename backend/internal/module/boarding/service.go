@@ -63,6 +63,10 @@ func (s *Service) CheckIn(req CheckInRequest) (*BoardingOrder, error) {
 		}
 		return nil, apperr.Internal(err)
 	}
+	if room.StoreID != req.StoreID {
+		// Rooms of other stores are reported as missing, not as forbidden.
+		return nil, apperr.NotFound("笼位不存在")
+	}
 
 	if room.Status != RoomStatusFree {
 		return nil, apperr.New(errcode.ResourceConflict, "该笼位不可用（当前状态: "+roomStatusLabel(room.Status)+"）")
@@ -277,8 +281,14 @@ func (s *Service) ListOrders(storeID int64, status string, page, pageSize int) (
 	return s.repo.ListOrders(storeID, status, page, pageSize)
 }
 
-// GetCareLogs returns care logs for an order.
-func (s *Service) GetCareLogs(orderID int64) ([]CareLog, error) {
+// GetCareLogs returns today's care logs for an order in storeID.
+func (s *Service) GetCareLogs(orderID, storeID int64) ([]CareLog, error) {
+	if _, err := s.repo.FindOrderByID(orderID, storeID); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, apperr.NotFound("寄养订单不存在")
+		}
+		return nil, apperr.Internal(err)
+	}
 	return s.repo.FindCareLogs(orderID, time.Now())
 }
 

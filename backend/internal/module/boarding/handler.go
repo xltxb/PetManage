@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"pawprint/backend/internal/pkg/apperr"
+	"pawprint/backend/internal/pkg/authctx"
 	"pawprint/backend/internal/pkg/pagination"
 	"pawprint/backend/internal/pkg/response"
 )
@@ -68,7 +69,7 @@ func (h *Handler) Cancel(c *gin.Context) {
 	}
 
 	storeID, _ := c.Get("current_store_id")
-	if err := h.svc.Cancel(id, storeID.(int64), req.OperatorID, req.Reason); err != nil {
+	if err := h.svc.Cancel(id, storeID.(int64), authctx.UserID(c), req.Reason); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -118,7 +119,7 @@ func (h *Handler) PostCareLog(c *gin.Context) {
 
 	storeID, _ := c.Get("current_store_id")
 
-	if err := h.svc.LogCare(orderID, storeID.(int64), req.Task, req.Status, req.Note, req.OperatorID); err != nil {
+	if err := h.svc.LogCare(orderID, storeID.(int64), req.Task, req.Status, req.Note, authctx.UserID(c)); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -128,9 +129,13 @@ func (h *Handler) PostCareLog(c *gin.Context) {
 // GetCareLogs handles GET /api/v1/boarding-orders/:id/care-logs.
 func (h *Handler) GetCareLogs(c *gin.Context) {
 	orderID, _ := strconv.ParseInt(c.Param("id"), 10, 64)
-	logs, err := h.svc.GetCareLogs(orderID)
+	logs, err := h.svc.GetCareLogs(orderID, authctx.StoreID(c))
 	if err != nil {
-		response.Error(c, apperr.Internal(err))
+		if appErr, ok := err.(*apperr.AppError); ok {
+			response.Error(c, appErr)
+		} else {
+			response.Error(c, apperr.Internal(err))
+		}
 		return
 	}
 	response.Success(c, logs)

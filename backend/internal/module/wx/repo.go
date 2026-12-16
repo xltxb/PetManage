@@ -11,6 +11,7 @@ type Repository interface {
 	CreateCustomer(c *member.Customer) error
 	ListBookableOfferings(storeID int64) ([]ServiceOffering, error)
 	FindOffering(id, storeID int64) (*ServiceOffering, error)
+	FindPetOwnerID(petID int64) (int64, error)
 }
 
 type repo struct {
@@ -50,4 +51,12 @@ func (r *repo) FindOffering(id, storeID int64) (*ServiceOffering, error) {
 		Where("so.id = ? AND so.store_id = ? AND so.bookable_online = true AND so.status = 1", id, storeID).
 		First(&offering).Error
 	return &offering, err
+}
+
+func (r *repo) FindPetOwnerID(petID int64) (int64, error) {
+	var owner struct{ CustomerID int64 }
+	err := r.db.Table("pets").Select("customer_id").
+		Where("id = ? AND deleted_at IS NULL", petID).
+		Take(&owner).Error
+	return owner.CustomerID, err
 }

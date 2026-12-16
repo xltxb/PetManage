@@ -322,3 +322,33 @@ func TestRoomStateTransitions(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckInRejectsRoomOfOtherStore(t *testing.T) {
+	repo := newMockRepo()
+	repo.rooms[5] = &BoardingRoom{ID: 5, StoreID: 2, RoomTypeID: 1, Code: "S05", Status: RoomStatusFree}
+	svc := NewService(repo)
+
+	_, err := svc.CheckIn(CheckInRequest{StoreID: 1, RoomID: 5, RoomTypeCode: "small", PricePerNight: 8800})
+	if err == nil {
+		t.Fatal("expected error when checking into another store's room")
+	}
+	if repo.rooms[5].Status != RoomStatusFree {
+		t.Fatalf("room status = %q, want free", repo.rooms[5].Status)
+	}
+	if len(repo.orders) != 0 {
+		t.Fatalf("orders created = %d, want 0", len(repo.orders))
+	}
+}
+
+func TestGetCareLogsRejectsOrderOfOtherStore(t *testing.T) {
+	repo := newMockRepo()
+	repo.orders[1] = &BoardingOrder{ID: 1, StoreID: 2, Status: StatusCheckedIn}
+	svc := NewService(repo)
+
+	if _, err := svc.GetCareLogs(1, 1); err == nil {
+		t.Fatal("expected not-found error for another store's order")
+	}
+	if _, err := svc.GetCareLogs(1, 2); err != nil {
+		t.Fatalf("GetCareLogs same store error = %v", err)
+	}
+}

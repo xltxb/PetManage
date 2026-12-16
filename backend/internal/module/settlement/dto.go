@@ -22,11 +22,11 @@ type SettlementItemRequest struct {
 type PayRequest struct {
 	Method     string `json:"method" binding:"required"`
 	Amount     int64  `json:"amount" binding:"required"`
-	OperatorID int64  `json:"operator_id"`
+	OperatorID int64  `json:"-"` // set from the JWT, never from the body
 }
 
 // RefundRequest is the POST /settlements/:id/refund body.
 type RefundRequest struct {
-	OperatorID int64  `json:"operator_id"`
+	OperatorID int64  `json:"-"` // set from the JWT, never from the body
 	Reason     string `json:"reason" binding:"required"`
 }

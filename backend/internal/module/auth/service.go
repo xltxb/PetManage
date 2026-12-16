@@ -52,8 +52,17 @@ func (s *Service) Login(username, password string) (*LoginResponse, error) {
 		return nil, apperr.Internal(err)
 	}
 
-	if user.LockedUntil != nil && user.LockedUntil.After(time.Now().UTC()) {
-		return nil, apperr.Unauthorized("账号已锁定，请10分钟后再试")
+	if user.LockedUntil != nil {
+		if user.LockedUntil.After(time.Now().UTC()) {
+			return nil, apperr.Unauthorized("账号已锁定，请10分钟后再试")
+		}
+		// The lock has expired: start counting failures from zero again,
+		// otherwise a single typo would re-lock the account at once.
+		if err := s.repo.ResetFailedLogin(user.ID); err != nil {
+			return nil, apperr.Internal(err)
+		}
+		user.FailedLoginCount = 0
+		user.LockedUntil = nil
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {

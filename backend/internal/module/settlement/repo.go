@@ -11,7 +11,8 @@ import (
 
 // Repository defines the data access interface for settlements.
 type Repository interface {
-	FindByID(id int64) (*Settlement, error)
+	// FindByID loads a settlement in storeID; storeID 0 is the super_admin wildcard.
+	FindByID(id, storeID int64) (*Settlement, error)
 	Create(s *Settlement) error
 	Update(s *Settlement) error
 	CreateItems(items []SettlementItem) error
@@ -31,9 +32,13 @@ func NewRepository(db *gorm.DB) Repository {
 	return &repo{db: db}
 }
 
-func (r *repo) FindByID(id int64) (*Settlement, error) {
+func (r *repo) FindByID(id, storeID int64) (*Settlement, error) {
 	var s Settlement
-	err := r.db.First(&s, id).Error
+	q := r.db.Where("id = ?", id)
+	if storeID > 0 {
+		q = q.Where("store_id = ?", storeID)
+	}
+	err := q.First(&s).Error
 	return &s, err
 }
 

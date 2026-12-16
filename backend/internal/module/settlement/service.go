@@ -109,8 +109,8 @@ func (s *Service) Create(req CreateSettlementRequest) (*Settlement, error) {
 }
 
 // Pay processes payment for a settlement.
-func (s *Service) Pay(id int64, amount int64, method string, operatorID int64) error {
-	settlement, err := s.repo.FindByID(id)
+func (s *Service) Pay(id, storeID int64, amount int64, method string, operatorID int64) error {
+	settlement, err := s.repo.FindByID(id, storeID)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return apperr.NotFound("结算单不存在")
@@ -185,8 +185,8 @@ func (s *Service) Pay(id int64, amount int64, method string, operatorID int64) e
 }
 
 // Refund refunds a paid settlement and creates a red-ink reversal.
-func (s *Service) Refund(id int64, operatorID int64, reason string) error {
-	settlement, err := s.repo.FindByID(id)
+func (s *Service) Refund(id, storeID int64, operatorID int64, reason string) error {
+	settlement, err := s.repo.FindByID(id, storeID)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return apperr.NotFound("结算单不存在")
@@ -245,8 +245,8 @@ func (s *Service) Refund(id int64, operatorID int64, reason string) error {
 }
 
 // Void voids an unpaid settlement.
-func (s *Service) Void(id int64) error {
-	settlement, err := s.repo.FindByID(id)
+func (s *Service) Void(id, storeID int64) error {
+	settlement, err := s.repo.FindByID(id, storeID)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return apperr.NotFound("结算单不存在")

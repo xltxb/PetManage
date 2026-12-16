@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"pawprint/backend/internal/pkg/apperr"
+	"pawprint/backend/internal/pkg/authctx"
 	"pawprint/backend/internal/pkg/pagination"
 	"pawprint/backend/internal/pkg/response"
 )
@@ -53,12 +54,9 @@ func (h *Handler) Recharge(c *gin.Context) {
 		return
 	}
 
-	storeID, _ := c.Get("current_store_id")
-	if req.StoreID == 0 {
-		req.StoreID = storeID.(int64)
-	}
+	req.StoreID = authctx.StoreID(c)
 
-	if err := h.svc.Recharge(customerID, req.Amount, req.StoreID, req.OperatorID, req.Remark); err != nil {
+	if err := h.svc.Recharge(customerID, req.Amount, req.StoreID, authctx.UserID(c), req.Remark); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -76,7 +74,7 @@ func (h *Handler) AdjustWallet(c *gin.Context) {
 
 	storeID, _ := c.Get("current_store_id")
 
-	if err := h.svc.WalletAdjust(customerID, req.Amount, storeID.(int64), req.OperatorID, req.Remark); err != nil {
+	if err := h.svc.WalletAdjust(customerID, req.Amount, storeID.(int64), authctx.UserID(c), req.Remark); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
