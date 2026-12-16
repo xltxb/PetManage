@@ -51,7 +51,7 @@ func (h *Handler) Get(c *gin.Context) {
 
 	storeID, _ := c.Get("current_store_id")
 
-	a, err := h.svc.GetByID(id, storeID.(int64))
+	a, err := h.svc.GetView(id, storeID.(int64))
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -69,7 +69,7 @@ func (h *Handler) List(c *gin.Context) {
 
 	list, total, err := h.svc.List(storeID.(int64), req.Status, req.DateFrom, req.DateTo, page, pageSize)
 	if err != nil {
-		response.Error(c, apperr.Internal(err))
+		response.Error(c, err.(*apperr.AppError))
 		return
 	}
 	response.List(c, list, total, page, pageSize)

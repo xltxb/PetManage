@@ -5,7 +5,7 @@ import NewAppointmentDialog from './NewAppointmentDialog'
 interface Appointment {
   id: number; status: string; total_amount: number
   scheduled_start: string; scheduled_end: string
-  pet?: { name: string }; customer?: { name: string }
+  pet?: { name: string }; customer?: { name: string }; contact_name?: string
   items?: { service_name: string }[]
 }
 
@@ -111,7 +111,12 @@ export default function AppointmentList() {
             <div className="flex items-center gap-4">
               <span className={`status-badge text-xs status-${a.status}`}>{statusMap[a.status] || a.status}</span>
               <div>
-                <p className="font-medium">{a.pet?.name || a.customer?.name || '散客'}</p>
+                <p className="font-medium">
+                  {a.pet?.name || a.customer?.name || a.contact_name || '散客'}
+                  {a.pet && a.customer && (
+                    <span className="ml-2 text-xs font-normal" style={{ opacity: 0.55 }}>{a.customer.name}</span>
+                  )}
+                </p>
                 <p className="text-xs" style={{ opacity: 0.5 }}>
                   {`${formatTime(a.scheduled_start)} · ${a.items?.[0]?.service_name || '—'}`}
                 </p>

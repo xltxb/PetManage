@@ -542,3 +542,65 @@ func TestIntegrationAppointmentPricedFromOffering(t *testing.T) {
 		t.Fatalf("pet of another customer: status %d, want 400", code)
 	}
 }
+
+func TestIntegrationAppointmentListShowsNames(t *testing.T) {
+	e := newTestEnv(t)
+	station := e.newStation(t)
+	customer := e.newCustomer(t, 0)
+	var pet int64
+	e.db.Raw(`INSERT INTO pets (customer_id, name) VALUES (?, '列表测试宠物') RETURNING id`, customer).Scan(&pet)
+	start := time.Date(2030, 3, 1, 2, 0, 0, 0, time.UTC)
+	book := func(body map[string]interface{}) int64 {
+		code, resp := e.do(t, http.MethodPost, "/api/v1/appointments", body)
+		if code != http.StatusCreated {
+			t.Fatalf("create: %d %v", code, resp)
+		}
+		return int64(resp["data"].(map[string]interface{})["id"].(float64))
+	}
+	member := book(map[string]interface{}{"customer_id": customer, "pet_id": pet, "station_id": station,
+		"scheduled_start": start, "items": []map[string]interface{}{{"service_offering_id": 1}}})
+	walkIn := book(map[string]interface{}{"contact_name": "散客王", "contact_phone": "13900003333", "station_id": station,
+		"scheduled_start": start.Add(4 * time.Hour), "items": []map[string]interface{}{{"service_offering_id": 2}}})
+
+	code, resp := e.do(t, http.MethodGet, "/api/v1/appointments?date_from=2030-03-01&date_to=2030-03-02&page_size=100", nil)
+	if code != http.StatusOK {
+		t.Fatalf("list: %d %v", code, resp)
+	}
+	byID := map[int64]map[string]interface{}{}
+	for _, row := range resp["data"].(map[string]interface{})["list"].([]interface{}) {
+		m := row.(map[string]interface{})
+		byID[int64(m["id"].(float64))] = m
+	}
+	serviceName := func(id int64) string {
+		var name string
+		e.db.Raw(`SELECT s.name FROM service_offerings so JOIN services s ON s.id = so.service_id WHERE so.id = ?`, id).Scan(&name)
+		return name
+	}
+
+	m, ok := byID[member]
+	if !ok {
+		t.Fatalf("member booking %d not listed", member)
+	}
+	if m["pet"].(map[string]interface{})["name"] != "列表测试宠物" || m["customer"].(map[string]interface{})["name"] != "集成测试" {
+		t.Fatalf("member booking pet/customer = %v / %v", m["pet"], m["customer"])
+	}
+	if items := m["items"].([]interface{}); len(items) != 1 || items[0].(map[string]interface{})["service_name"] != serviceName(1) {
+		t.Fatalf("member booking items = %v", m["items"])
+	}
+
+	w, ok := byID[walkIn]
+	if !ok {
+		t.Fatalf("walk-in booking %d not listed", walkIn)
+	}
+	if _, hasPet := w["pet"]; hasPet || w["customer"] != nil || w["contact_name"] != "散客王" {
+		t.Fatalf("walk-in = pet %v, customer %v, contact %v", w["pet"], w["customer"], w["contact_name"])
+	}
+	if items := w["items"].([]interface{}); len(items) != 1 || items[0].(map[string]interface{})["service_name"] != serviceName(2) {
+		t.Fatalf("walk-in items = %v", w["items"])
+	}
+
+	code, resp = e.do(t, http.MethodGet, fmt.Sprintf("/api/v1/appointments/%d", member), nil)
+	if code != http.StatusOK || resp["data"].(map[string]interface{})["pet"].(map[string]interface{})["name"] != "列表测试宠物" {
+		t.Fatalf("get: %d %v", code, resp)
+	}
+}

@@ -32,6 +32,11 @@ type Repository interface {
 	ListStations(storeID int64) ([]Station, error)
 	// FindPetOwnerID returns the customer a pet belongs to.
 	FindPetOwnerID(petID int64) (int64, error)
+	// FindItemsFor returns the items of the given appointments.
+	FindItemsFor(appointmentIDs []int64) ([]AppointmentItem, error)
+	// PetNames and CustomerNames map IDs to names; missing IDs are left out.
+	PetNames(ids []int64) (map[int64]string, error)
+	CustomerNames(ids []int64) (map[int64]string, error)
 }
 
 type repo struct {
@@ -117,6 +122,39 @@ func (r *repo) FindPetOwnerID(petID int64) (int64, error) {
 	err := r.db.Table("pets").Select("customer_id").
 		Where("id = ? AND deleted_at IS NULL", petID).Take(&owner).Error
 	return owner.CustomerID, err
+}
+
+func (r *repo) FindItemsFor(appointmentIDs []int64) ([]AppointmentItem, error) {
+	var items []AppointmentItem
+	if len(appointmentIDs) == 0 {
+		return items, nil
+	}
+	err := r.db.Where("appointment_id IN ?", appointmentIDs).Order("id ASC").Find(&items).Error
+	return items, err
+}
+
+func (r *repo) PetNames(ids []int64) (map[int64]string, error) {
+	return r.names("pets", ids)
+}
+
+func (r *repo) CustomerNames(ids []int64) (map[int64]string, error) {
+	return r.names("customers", ids)
+}
+
+// names reads id -> name from a table that has both columns.
+func (r *repo) names(table string, ids []int64) (map[int64]string, error) {
+	out := make(map[int64]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []NamedRef
+	if err := r.db.Table(table).Select("id, name").Where("id IN ?", ids).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[row.ID] = row.Name
+	}
+	return out, nil
 }
 
 func (r *repo) WithTx(fn func(Repository) error) error {
