@@ -94,6 +94,34 @@ func (m *mockRepo) FindPetOwnerID(petID int64) (int64, error) {
 	}
 	return owner, nil
 }
+func (m *mockRepo) FindItemsFor(ids []int64) ([]AppointmentItem, error) {
+	want := map[int64]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	var out []AppointmentItem
+	for _, it := range m.createdItems {
+		if want[it.AppointmentID] {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+func (m *mockRepo) PetNames(ids []int64) (map[int64]string, error) {
+	return pickNames(map[int64]string{1: "布丁"}, ids), nil
+}
+func (m *mockRepo) CustomerNames(ids []int64) (map[int64]string, error) {
+	return pickNames(map[int64]string{1: "王梓萱"}, ids), nil
+}
+func pickNames(all map[int64]string, ids []int64) map[int64]string {
+	out := map[int64]string{}
+	for _, id := range ids {
+		if name, ok := all[id]; ok {
+			out[id] = name
+		}
+	}
+	return out
+}
 func (m *mockRepo) LockStation(storeID, stationID int64) error { return nil }
 func (m *mockRepo) WithTx(fn func(Repository) error) error     { return fn(m) }
 
@@ -521,5 +549,45 @@ func TestCreateRejectsPetOfAnotherCustomer(t *testing.T) {
 	}
 	if len(repo.appointments) != 0 {
 		t.Fatal("appointment created")
+	}
+}
+
+func TestListAddsPetCustomerAndItems(t *testing.T) {
+	repo := newMockRepo()
+	svc := NewService(repo)
+	start := time.Date(2026, 6, 3, 2, 0, 0, 0, time.UTC)
+	member, err := svc.Create(CreateAppointmentRequest{
+		StoreID: 1, CustomerID: 1, PetID: 1, ScheduledStart: start,
+		Items: []CreateAppointmentItem{{ServiceOfferingID: 1}},
+	})
+	if err != nil {
+		t.Fatalf("Create member booking: %v", err)
+	}
+	walkIn, err := svc.Create(CreateAppointmentRequest{
+		StoreID: 1, ContactName: "李女士", ScheduledStart: start.Add(3 * time.Hour),
+		Items: []CreateAppointmentItem{{ServiceOfferingID: 1}},
+	})
+	if err != nil {
+		t.Fatalf("Create walk-in booking: %v", err)
+	}
+
+	list, total, err := svc.List(1, "", time.Time{}, time.Time{}, 1, 20)
+	if err != nil || total != 2 || len(list) != 2 {
+		t.Fatalf("List = %d items, total %d, err %v", len(list), total, err)
+	}
+	byID := map[int64]AppointmentView{}
+	for _, v := range list {
+		byID[v.ID] = v
+	}
+	m := byID[member.ID]
+	if m.Pet == nil || m.Pet.Name != "布丁" || m.Customer == nil || m.Customer.Name != "王梓萱" {
+		t.Fatalf("member booking pet/customer = %+v / %+v", m.Pet, m.Customer)
+	}
+	if len(m.Items) != 1 || m.Items[0].ServiceName != "全套SPA·小型犬" {
+		t.Fatalf("member booking items = %+v", m.Items)
+	}
+	w := byID[walkIn.ID]
+	if w.Pet != nil || w.Customer != nil || w.ContactName != "李女士" || len(w.Items) != 1 {
+		t.Fatalf("walk-in view = %+v", w)
 	}
 }

@@ -282,9 +282,82 @@ func (s *Service) GetByID(id, storeID int64) (*Appointment, error) {
 	return a, nil
 }
 
+// GetView returns an appointment with its pet, customer and items.
+func (s *Service) GetView(id, storeID int64) (*AppointmentView, error) {
+	a, err := s.GetByID(id, storeID)
+	if err != nil {
+		return nil, err
+	}
+	views, err := s.describe([]Appointment{*a})
+	if err != nil {
+		return nil, err
+	}
+	return &views[0], nil
+}
+
 // List returns a paginated list of appointments for a store.
-func (s *Service) List(storeID int64, status string, start, end time.Time, page, pageSize int) ([]Appointment, int64, error) {
-	return s.repo.ListByStore(storeID, status, start, end, page, pageSize)
+func (s *Service) List(storeID int64, status string, start, end time.Time, page, pageSize int) ([]AppointmentView, int64, error) {
+	list, total, err := s.repo.ListByStore(storeID, status, start, end, page, pageSize)
+	if err != nil {
+		return nil, 0, apperr.Internal(err)
+	}
+	views, err := s.describe(list)
+	if err != nil {
+		return nil, 0, err
+	}
+	return views, total, nil
+}
+
+// describe adds pet, customer and items to appointments, with one query per
+// kind of record rather than per appointment.
+func (s *Service) describe(list []Appointment) ([]AppointmentView, error) {
+	ids := make([]int64, 0, len(list))
+	var petIDs, customerIDs []int64
+	for _, a := range list {
+		ids = append(ids, a.ID)
+		if a.PetID != nil {
+			petIDs = append(petIDs, *a.PetID)
+		}
+		if a.CustomerID != nil {
+			customerIDs = append(customerIDs, *a.CustomerID)
+		}
+	}
+
+	items, err := s.repo.FindItemsFor(ids)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	petNames, err := s.repo.PetNames(petIDs)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	customerNames, err := s.repo.CustomerNames(customerIDs)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+
+	itemsByAppt := make(map[int64][]AppointmentItem, len(list))
+	for _, item := range items {
+		itemsByAppt[item.AppointmentID] = append(itemsByAppt[item.AppointmentID], item)
+	}
+	views := make([]AppointmentView, len(list))
+	for i, a := range list {
+		views[i] = AppointmentView{Appointment: a, Items: itemsByAppt[a.ID]}
+		if views[i].Items == nil {
+			views[i].Items = []AppointmentItem{}
+		}
+		if a.PetID != nil {
+			if name, ok := petNames[*a.PetID]; ok {
+				views[i].Pet = &NamedRef{ID: *a.PetID, Name: name}
+			}
+		}
+		if a.CustomerID != nil {
+			if name, ok := customerNames[*a.CustomerID]; ok {
+				views[i].Customer = &NamedRef{ID: *a.CustomerID, Name: name}
+			}
+		}
+	}
+	return views, nil
 }
 
 func (s *Service) GetWeekSchedule(storeID, stationID int64, weekStart time.Time) (*WeekScheduleResponse, error) {

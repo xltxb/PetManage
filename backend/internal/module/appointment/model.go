@@ -113,3 +113,18 @@ type Station struct {
 	Name string `json:"name"`
 	Type string `json:"type"`
 }
+
+// NamedRef is a related record shown by name.
+type NamedRef struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// AppointmentView is an appointment with what the admin shows next to it:
+// its pet, its customer and its service items.
+type AppointmentView struct {
+	Appointment
+	Pet      *NamedRef         `json:"pet,omitempty"`
+	Customer *NamedRef         `json:"customer,omitempty"`
+	Items    []AppointmentItem `json:"items"`
+}
