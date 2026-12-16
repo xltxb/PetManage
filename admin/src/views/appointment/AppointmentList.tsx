@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import client from '../../api/client'
 import NewAppointmentDialog from './NewAppointmentDialog'
+import { formatStoreTime } from './slots'
 
 interface Appointment {
   id: number; status: string; total_amount: number
@@ -20,10 +21,6 @@ const filters = [
 const statusMap: Record<string, string> = {
   pending: '待到店', arrived: '已到店', in_progress: '进行中',
   completed: '已完成', cancelled: '已取消', no_show: '未到',
-}
-
-function formatTime(iso: string) {
-  return new Date(iso).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
 export default function AppointmentList() {
@@ -118,7 +115,7 @@ export default function AppointmentList() {
                   )}
                 </p>
                 <p className="text-xs" style={{ opacity: 0.5 }}>
-                  {`${formatTime(a.scheduled_start)} · ${a.items?.[0]?.service_name || '—'}`}
+                  {`${formatStoreTime(a.scheduled_start)} · ${a.items?.[0]?.service_name || '—'}`}
                 </p>
               </div>
             </div>

@@ -49,6 +49,13 @@ export function bookableStarts(slots: string[], durationMin: number, date: strin
   return starts
 }
 
+/** Month/day and time of a timestamp in the store's time zone, e.g. "12/16 09:30". */
+export function formatStoreTime(iso: string) {
+  return new Date(iso).toLocaleString('zh-CN', {
+    timeZone: STORE_TZ, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  })
+}
+
 /** An RFC 3339 timestamp for a store-local date and HH:MM time. */
 export function storeTimestamp(date: string, hhmm: string) {
   return `${date}T${hhmm}:00${STORE_UTC_OFFSET}`

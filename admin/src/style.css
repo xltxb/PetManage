@@ -40,7 +40,8 @@ body {
 }
 
 .status-active, .status-in_progress, .status-checked_in { background: var(--color-coral); }
-.status-done, .status-completed, .status-checked_out { background: var(--color-pine); }
+.status-done, .status-completed, .status-checked_out, .status-paid { background: var(--color-pine); }
 .status-pending, .status-booked, .status-unpaid { background: var(--color-honey); }
-.status-online { background: var(--color-sky); }
-.status-alert, .status-cancelled { background: var(--color-berry); }
+.status-online, .status-arrived { background: var(--color-sky); }
+.status-alert, .status-cancelled, .status-no_show, .status-refunded { background: var(--color-berry); }
+.status-void { background: rgba(35, 30, 24, 0.45); }
