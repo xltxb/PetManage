@@ -4,6 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"pawprint/backend/internal/pkg/apperr"
+	"pawprint/backend/internal/pkg/authctx"
 	"pawprint/backend/internal/pkg/response"
 )
 
@@ -43,8 +44,7 @@ func (h *Handler) Get(c *gin.Context) {
 func (h *Handler) Set(c *gin.Context) {
 	key := c.Param("key")
 	var body struct {
-		Value     interface{} `json:"value" binding:"required"`
-		UpdatedBy int64       `json:"updated_by"`
+		Value interface{} `json:"value" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		response.Error(c, apperr.BadRequest("参数校验失败"))
@@ -52,7 +52,8 @@ func (h *Handler) Set(c *gin.Context) {
 	}
 	storeID, _ := c.Get("current_store_id")
 
-	if err := h.svc.Set(storeID.(int64), key, body.Value, body.UpdatedBy); err != nil {
+	// The editor is the logged-in user, never a value from the request body.
+	if err := h.svc.Set(storeID.(int64), key, body.Value, authctx.UserID(c)); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
