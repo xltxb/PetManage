@@ -53,23 +53,17 @@ func NewService(repo Repository, opts ...Option) *Service {
 
 // Create creates a new appointment with items after validating no resource conflict.
 func (s *Service) Create(req CreateAppointmentRequest) (*Appointment, error) {
-	if req.StationID > 0 {
-		conflict, err := s.repo.CheckResourceConflict(req.StoreID, req.StationID, req.ScheduledStart, req.ScheduledEnd, 0)
-		if err != nil {
-			return nil, apperr.Internal(err)
-		}
-		if conflict {
-			return nil, apperr.New(errcode.ResourceConflict, "该工位在所选时段已被占用")
-		}
-	}
-
-	// Calculate totals from items
+	// Calculate totals and the end time from items first: the conflict
+	// check below needs the real time range.
 	totalAmount, durationMin := s.CalculateTotals(req.Items)
 	if req.TotalAmount == 0 {
 		req.TotalAmount = totalAmount
 	}
 	if req.ScheduledEnd.IsZero() && durationMin > 0 {
 		req.ScheduledEnd = req.ScheduledStart.Add(time.Duration(durationMin) * time.Minute)
+	}
+	if req.ScheduledStart.IsZero() || !req.ScheduledEnd.After(req.ScheduledStart) {
+		return nil, apperr.BadRequest("预约时段无效：结束时间必须晚于开始时间")
 	}
 
 	var customerID, petID, stationID, staffUserID, createdBy *int64
@@ -111,28 +105,55 @@ func (s *Service) Create(req CreateAppointmentRequest) (*Appointment, error) {
 		CreatedBy:      createdBy,
 	}
 
-	if err := s.repo.Create(a); err != nil {
-		return nil, apperr.Internal(err)
-	}
+	// The conflict check, the appointment and its items commit together, so a
+	// failed item insert cannot leave an item-less appointment holding a station.
+	err := s.repo.WithTx(func(r Repository) error {
+		if req.StationID > 0 {
+			if err := r.LockStation(req.StoreID, req.StationID); err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return apperr.NotFound("工位不存在")
+				}
+				return apperr.Internal(err)
+			}
+			conflict, err := r.CheckResourceConflict(req.StoreID, req.StationID, req.ScheduledStart, req.ScheduledEnd, 0)
+			if err != nil {
+				return apperr.Internal(err)
+			}
+			if conflict {
+				return apperr.New(errcode.ResourceConflict, "该工位在所选时段已被占用")
+			}
+		}
+		if err := r.Create(a); err != nil {
+			return apperr.Internal(err)
+		}
 
-	// Create appointment items
-	items := make([]AppointmentItem, len(req.Items))
-	for i, item := range req.Items {
-		var itemStationID *int64
-		if item.StationID > 0 {
-			sid := item.StationID
-			itemStationID = &sid
+		// Create appointment items
+		items := make([]AppointmentItem, len(req.Items))
+		for i, item := range req.Items {
+			var itemStationID *int64
+			if item.StationID > 0 {
+				sid := item.StationID
+				itemStationID = &sid
+			}
+			items[i] = AppointmentItem{
+				AppointmentID:     a.ID,
+				ServiceOfferingID: item.ServiceOfferingID,
+				ServiceName:       item.ServiceName,
+				Price:             item.Price,
+				DurationMin:       item.DurationMin,
+				StationID:         itemStationID,
+			}
 		}
-		items[i] = AppointmentItem{
-			AppointmentID:     a.ID,
-			ServiceOfferingID: item.ServiceOfferingID,
-			ServiceName:       item.ServiceName,
-			Price:             item.Price,
-			DurationMin:       item.DurationMin,
-			StationID:         itemStationID,
+		if err := r.CreateItems(items); err != nil {
+			return apperr.Internal(err)
 		}
-	}
-	if err := s.repo.CreateItems(items); err != nil {
+		return nil
+	})
+	if err != nil {
+		var ae *apperr.AppError
+		if errors.As(err, &ae) {
+			return nil, ae
+		}
 		return nil, apperr.Internal(err)
 	}
 
@@ -259,19 +280,16 @@ func (s *Service) GetAvailableSlots(storeID, stationID int64, date time.Time) ([
 	openTime := time.Date(date.Year(), date.Month(), date.Day(), openHour, openMinute, 0, 0, loc)
 	closeTime := time.Date(date.Year(), date.Month(), date.Day(), closeHour, closeMinute, 0, 0, loc)
 
-	// Get existing appointments for the station on this day
-	var existing []Appointment
-	existing, _, err = s.repo.ListByStore(storeID, "", openTime, closeTime, 1, 200)
+	// Bookings that still hold this station during business hours. Uses the
+	// same status rules as CheckResourceConflict, so a slot shown as free can
+	// really be booked.
+	existing, err := s.repo.ListStationBookings(storeID, stationID, openTime, closeTime)
 	if err != nil {
-		return nil, err
+		return nil, apperr.Internal(err)
 	}
-
-	// Filter to this station
 	var blocked []timeBlock
 	for _, a := range existing {
-		if a.StationID != nil && *a.StationID == stationID {
-			blocked = append(blocked, timeBlock{a.ScheduledStart, a.ScheduledEnd})
-		}
+		blocked = append(blocked, timeBlock{a.ScheduledStart, a.ScheduledEnd})
 	}
 
 	// Generate 30-min slots
@@ -284,17 +302,6 @@ func (s *Service) GetAvailableSlots(storeID, stationID int64, date time.Time) ([
 		if !isBlocked(t, slotEnd, blocked) {
 			slots = append(slots, t.Format("15:04")+"-"+slotEnd.Format("15:04"))
 		}
-	}
-	// Introduce a realistic gap around blocked times to prevent tight booking
-	var filtered []string
-	for _, s := range slots {
-		parts := parseSlot(s) // "09:00-09:30"
-		if !isBlocked(parts[0], parts[1], blocked) {
-			filtered = append(filtered, s)
-		}
-	}
-	if len(filtered) > 0 {
-		return filtered, nil
 	}
 	return slots, nil
 }
@@ -365,15 +372,6 @@ func isBlocked(start, end time.Time, blocked []timeBlock) bool {
 		}
 	}
 	return false
-}
-
-func parseSlot(s string) []time.Time {
-	// s is "09:00-09:30", return start and end as time.Time
-	// Use a fixed date for parsing
-	parts := []string{s[:5], s[6:]}
-	t1, _ := time.Parse("15:04", parts[0])
-	t2, _ := time.Parse("15:04", parts[1])
-	return []time.Time{t1, t2}
 }
 
 func statusLabel(s string) string {

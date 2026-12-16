@@ -11,11 +11,19 @@ type Repository interface {
 	FindByID(id int64) (*Appointment, error)
 	FindByIDWithStore(id, storeID int64) (*Appointment, error)
 	CheckResourceConflict(storeID, stationID int64, start, end time.Time, excludeID int64) (bool, error)
+	// ListStationBookings returns appointments that still hold the station
+	// and overlap [start, end).
+	ListStationBookings(storeID, stationID int64, start, end time.Time) ([]Appointment, error)
 	Create(a *Appointment) error
 	Update(a *Appointment) error
 	CreateItems(items []AppointmentItem) error
 	FindItems(appointmentID int64) ([]AppointmentItem, error)
 	ListByStore(storeID int64, status string, start, end time.Time, page, pageSize int) ([]Appointment, int64, error)
+	// LockStation locks the station row so concurrent bookings for it are
+	// checked for conflicts one at a time. Call it inside WithTx.
+	LockStation(storeID, stationID int64) error
+	// WithTx runs fn in a transaction (a savepoint when already in one).
+	WithTx(fn func(Repository) error) error
 }
 
 type repo struct {
@@ -48,7 +56,7 @@ func (r *repo) CheckResourceConflict(storeID, stationID int64, start, end time.T
 	var count int64
 	query := r.db.Table("appointments").
 		Where("store_id = ? AND station_id = ? AND deleted_at IS NULL", storeID, stationID).
-		Where("status NOT IN ('cancelled','no_show','completed')").
+		Where("status NOT IN ?", releasedStatuses).
 		Where("scheduled_start < ? AND scheduled_end > ?", end, start)
 
 	if excludeID > 0 {
@@ -57,6 +65,35 @@ func (r *repo) CheckResourceConflict(storeID, stationID int64, start, end time.T
 
 	err := query.Count(&count).Error
 	return count > 0, err
+}
+
+func (r *repo) LockStation(storeID, stationID int64) error {
+	var id int64
+	err := r.db.Raw(`SELECT id FROM stations WHERE id = ? AND store_id = ? AND deleted_at IS NULL FOR UPDATE`,
+		stationID, storeID).Scan(&id).Error
+	if err == nil && id == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return err
+}
+
+func (r *repo) WithTx(fn func(Repository) error) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		return fn(&repo{db: tx})
+	})
+}
+
+// releasedStatuses no longer hold their station.
+var releasedStatuses = []string{StatusCancelled, StatusNoShow, StatusCompleted}
+
+func (r *repo) ListStationBookings(storeID, stationID int64, start, end time.Time) ([]Appointment, error) {
+	var list []Appointment
+	err := r.db.Where("store_id = ? AND station_id = ? AND deleted_at IS NULL", storeID, stationID).
+		Where("status NOT IN ?", releasedStatuses).
+		Where("scheduled_start < ? AND scheduled_end > ?", end, start).
+		Order("scheduled_start ASC").
+		Find(&list).Error
+	return list, err
 }
 
 func (r *repo) Create(a *Appointment) error {
