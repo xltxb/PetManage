@@ -169,3 +169,25 @@ func (h *Handler) AvailableSlots(c *gin.Context) {
 	}
 	response.Success(c, slots)
 }
+
+// ServiceOfferings handles GET /api/v1/appointments/service-offerings.
+func (h *Handler) ServiceOfferings(c *gin.Context) {
+	storeID, _ := c.Get("current_store_id")
+	list, err := h.svc.ListServiceOfferings(storeID.(int64))
+	if err != nil {
+		response.Error(c, err.(*apperr.AppError))
+		return
+	}
+	response.Success(c, list)
+}
+
+// Stations handles GET /api/v1/appointments/stations.
+func (h *Handler) Stations(c *gin.Context) {
+	storeID, _ := c.Get("current_store_id")
+	list, err := h.svc.ListStations(storeID.(int64))
+	if err != nil {
+		response.Error(c, err.(*apperr.AppError))
+		return
+	}
+	response.Success(c, list)
+}

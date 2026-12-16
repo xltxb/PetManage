@@ -18,5 +18,8 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, authSvc *auth.Service, idem 
 		appointments.POST("/:id/transitions", middleware.RequirePermission(authSvc, "appointment:transition"), idem, h.Transition)
 		appointments.POST("/:id/cancel", middleware.RequirePermission(authSvc, "appointment:transition"), idem, h.Cancel)
 		appointments.GET("/available-slots", middleware.RequirePermission(authSvc, "appointment:view"), h.AvailableSlots)
+		// Choices for the new-appointment form.
+		appointments.GET("/service-offerings", middleware.RequirePermission(authSvc, "appointment:create"), h.ServiceOfferings)
+		appointments.GET("/stations", middleware.RequirePermission(authSvc, "appointment:create"), h.Stations)
 	}
 }

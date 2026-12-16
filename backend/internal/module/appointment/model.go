@@ -98,3 +98,18 @@ func targetStatus(action string) string {
 	}
 	return ""
 }
+
+// ServiceOffering is a service a store sells, with that store's price and duration.
+type ServiceOffering struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Price       int64  `json:"price"`
+	DurationMin int    `json:"duration_min"`
+}
+
+// Station is a bookable workstation (grooming table, exam room, ...).
+type Station struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	Type string `json:"type"`
+}

@@ -16,6 +16,9 @@ type mockRepo struct {
 	nextID         int64
 	conflictExists bool
 	checkedEnd     time.Time
+	offerings      map[int64]ServiceOffering
+	petOwners      map[int64]int64
+	createdItems   []AppointmentItem
 	findErr        error
 	createErr      error
 	updateErr      error
@@ -25,6 +28,8 @@ func newMockRepo() *mockRepo {
 	return &mockRepo{
 		appointments: make(map[int64]*Appointment),
 		nextID:       1,
+		offerings:    map[int64]ServiceOffering{1: {ID: 1, Name: "全套SPA·小型犬", Price: 26800, DurationMin: 90}},
+		petOwners:    map[int64]int64{1: 1, 200: 100},
 	}
 }
 
@@ -65,6 +70,30 @@ func (m *mockRepo) ListStationBookings(storeID, stationID int64, start, end time
 	return list, nil
 }
 
+func (m *mockRepo) ListServiceOfferings(storeID int64) ([]ServiceOffering, error) {
+	var list []ServiceOffering
+	for _, o := range m.offerings {
+		list = append(list, o)
+	}
+	return list, nil
+}
+func (m *mockRepo) FindServiceOffering(id, storeID int64) (*ServiceOffering, error) {
+	o, ok := m.offerings[id]
+	if !ok || storeID != 1 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return &o, nil
+}
+func (m *mockRepo) ListStations(storeID int64) ([]Station, error) {
+	return []Station{{ID: 1, Name: "美容A位", Type: "beauty"}}, nil
+}
+func (m *mockRepo) FindPetOwnerID(petID int64) (int64, error) {
+	owner, ok := m.petOwners[petID]
+	if !ok {
+		return 0, gorm.ErrRecordNotFound
+	}
+	return owner, nil
+}
 func (m *mockRepo) LockStation(storeID, stationID int64) error { return nil }
 func (m *mockRepo) WithTx(fn func(Repository) error) error     { return fn(m) }
 
@@ -86,7 +115,10 @@ func (m *mockRepo) Update(a *Appointment) error {
 	return nil
 }
 
-func (m *mockRepo) CreateItems(items []AppointmentItem) error                { return nil }
+func (m *mockRepo) CreateItems(items []AppointmentItem) error {
+	m.createdItems = append(m.createdItems, items...)
+	return nil
+}
 func (m *mockRepo) FindItems(appointmentID int64) ([]AppointmentItem, error) { return nil, nil }
 func (m *mockRepo) ListByStore(storeID int64, status string, start, end time.Time, page, pageSize int) ([]Appointment, int64, error) {
 	var list []Appointment
@@ -430,5 +462,64 @@ func TestGetAvailableSlotsIgnoresReleasedBookings(t *testing.T) {
 	want := []string{"10:00-10:30", "10:30-11:00", "11:30-12:00"}
 	if fmt.Sprint(slots) != fmt.Sprint(want) {
 		t.Fatalf("slots = %v, want %v (cancelled/no-show free, pending blocks)", slots, want)
+	}
+}
+
+func TestCreateUsesStoreOfferingPriceNotClientPrice(t *testing.T) {
+	repo := newMockRepo()
+	svc := NewService(repo)
+	start := time.Date(2026, 6, 3, 2, 0, 0, 0, time.UTC)
+
+	a, err := svc.Create(CreateAppointmentRequest{
+		StoreID: 1, StationID: 1, ScheduledStart: start, TotalAmount: 1,
+		Items: []CreateAppointmentItem{{ServiceOfferingID: 1, ServiceName: "改过的名字", Price: 1, DurationMin: 5}},
+	})
+	if err != nil {
+		t.Fatalf("Create error = %v", err)
+	}
+	if a.TotalAmount != 26800 {
+		t.Fatalf("TotalAmount = %d, want the offering price 26800", a.TotalAmount)
+	}
+	if want := start.Add(90 * time.Minute); !a.ScheduledEnd.Equal(want) {
+		t.Fatalf("ScheduledEnd = %v, want %v (offering duration)", a.ScheduledEnd, want)
+	}
+	if len(repo.createdItems) != 1 || repo.createdItems[0].ServiceName != "全套SPA·小型犬" || repo.createdItems[0].Price != 26800 {
+		t.Fatalf("items = %#v", repo.createdItems)
+	}
+}
+
+func TestCreateRejectsUnknownOrOtherStoreOffering(t *testing.T) {
+	start := time.Date(2026, 6, 3, 2, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name    string
+		store   int64
+		offerID int64
+	}{{"unknown offering", 1, 404}, {"other store", 2, 1}} {
+		repo := newMockRepo()
+		_, err := NewService(repo).Create(CreateAppointmentRequest{
+			StoreID: tc.store, ScheduledStart: start,
+			Items: []CreateAppointmentItem{{ServiceOfferingID: tc.offerID, DurationMin: 30}},
+		})
+		if err == nil {
+			t.Fatalf("%s: Create should fail", tc.name)
+		}
+		if len(repo.appointments) != 0 {
+			t.Fatalf("%s: appointment created", tc.name)
+		}
+	}
+}
+
+func TestCreateRejectsPetOfAnotherCustomer(t *testing.T) {
+	repo := newMockRepo()
+	repo.petOwners[7] = 2
+	_, err := NewService(repo).Create(CreateAppointmentRequest{
+		StoreID: 1, CustomerID: 1, PetID: 7, ScheduledStart: time.Date(2026, 6, 3, 2, 0, 0, 0, time.UTC),
+		Items: []CreateAppointmentItem{{ServiceOfferingID: 1}},
+	})
+	if err == nil {
+		t.Fatal("Create should reject a pet that belongs to another customer")
+	}
+	if len(repo.appointments) != 0 {
+		t.Fatal("appointment created")
 	}
 }

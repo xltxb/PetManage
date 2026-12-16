@@ -24,6 +24,14 @@ type Repository interface {
 	LockStation(storeID, stationID int64) error
 	// WithTx runs fn in a transaction (a savepoint when already in one).
 	WithTx(fn func(Repository) error) error
+	// ListServiceOfferings returns the store's active offerings.
+	ListServiceOfferings(storeID int64) ([]ServiceOffering, error)
+	// FindServiceOffering returns one active offering of the store.
+	FindServiceOffering(id, storeID int64) (*ServiceOffering, error)
+	// ListStations returns the store's active stations.
+	ListStations(storeID int64) ([]Station, error)
+	// FindPetOwnerID returns the customer a pet belongs to.
+	FindPetOwnerID(petID int64) (int64, error)
 }
 
 type repo struct {
@@ -75,6 +83,40 @@ func (r *repo) LockStation(storeID, stationID int64) error {
 		return gorm.ErrRecordNotFound
 	}
 	return err
+}
+
+func (r *repo) offeringQuery(storeID int64) *gorm.DB {
+	return r.db.Table("service_offerings so").
+		Select("so.id, s.name, so.price, so.duration_min").
+		Joins("JOIN services s ON s.id = so.service_id AND s.deleted_at IS NULL AND s.status = 1").
+		Where("so.store_id = ? AND so.status = 1", storeID)
+}
+
+func (r *repo) ListServiceOfferings(storeID int64) ([]ServiceOffering, error) {
+	var list []ServiceOffering
+	err := r.offeringQuery(storeID).Order("so.id ASC").Scan(&list).Error
+	return list, err
+}
+
+func (r *repo) FindServiceOffering(id, storeID int64) (*ServiceOffering, error) {
+	var o ServiceOffering
+	err := r.offeringQuery(storeID).Where("so.id = ?", id).Take(&o).Error
+	return &o, err
+}
+
+func (r *repo) ListStations(storeID int64) ([]Station, error) {
+	var list []Station
+	err := r.db.Table("stations").Select("id, name, type").
+		Where("store_id = ? AND status = 1 AND deleted_at IS NULL", storeID).
+		Order("id ASC").Scan(&list).Error
+	return list, err
+}
+
+func (r *repo) FindPetOwnerID(petID int64) (int64, error) {
+	var owner struct{ CustomerID int64 }
+	err := r.db.Table("pets").Select("customer_id").
+		Where("id = ? AND deleted_at IS NULL", petID).Take(&owner).Error
+	return owner.CustomerID, err
 }
 
 func (r *repo) WithTx(fn func(Repository) error) error {
