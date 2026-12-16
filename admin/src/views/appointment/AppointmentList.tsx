@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import client from '../../api/client'
+import NewAppointmentDialog from './NewAppointmentDialog'
 
 interface Appointment {
   id: number; status: string; total_amount: number
@@ -30,6 +31,8 @@ export default function AppointmentList() {
   const [page, setPage] = useState(1)
   const [total, setTotal] = useState(0)
   const [currentFilter, setCurrentFilter] = useState('')
+  const [showCreate, setShowCreate] = useState(false)
+  const [notice, setNotice] = useState('')
 
   const loadAppointments = useCallback(async () => {
     const { data } = await client.get('/appointments', {
@@ -60,6 +63,8 @@ export default function AppointmentList() {
     loadAppointments()
   }
 
+  const closeCreate = useCallback(() => setShowCreate(false), [])
+
   function changePage(delta: number) {
     setPage((p) => Math.max(1, p + delta))
   }
@@ -69,10 +74,16 @@ export default function AppointmentList() {
       {/* Header */}
       <div className="flex justify-between items-center">
         <h3 className="text-lg font-semibold" style={{ color: 'var(--color-ink)' }}>预约管理</h3>
-        <button className="px-4 py-2 rounded-lg text-white text-sm font-medium" style={{ background: 'var(--color-coral)' }}>
+        <button
+          onClick={() => setShowCreate(true)}
+          className="px-4 py-2 rounded-lg text-white text-sm font-medium"
+          style={{ background: 'var(--color-coral)' }}
+        >
           + 新建预约
         </button>
       </div>
+
+      {notice && <p className="text-sm" style={{ color: 'var(--color-pine)' }}>{notice}</p>}
 
       {/* Filters */}
       <div className="flex gap-2">
@@ -136,6 +147,17 @@ export default function AppointmentList() {
           </div>
         ))}
       </div>
+
+      {showCreate && (
+        <NewAppointmentDialog
+          onClose={closeCreate}
+          onCreated={() => {
+            setShowCreate(false)
+            setNotice('预约已创建')
+            loadAppointments()
+          }}
+        />
+      )}
 
       {/* Pagination */}
       {total > pageSize && (

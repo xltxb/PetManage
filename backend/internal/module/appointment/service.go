@@ -53,6 +53,13 @@ func NewService(repo Repository, opts ...Option) *Service {
 
 // Create creates a new appointment with items after validating no resource conflict.
 func (s *Service) Create(req CreateAppointmentRequest) (*Appointment, error) {
+	if err := s.resolveItems(&req); err != nil {
+		return nil, err
+	}
+	if err := s.checkPetOwner(req); err != nil {
+		return nil, err
+	}
+
 	// Calculate totals and the end time from items first: the conflict
 	// check below needs the real time range.
 	totalAmount, durationMin := s.CalculateTotals(req.Items)
@@ -171,6 +178,70 @@ func (s *Service) Create(req CreateAppointmentRequest) (*Appointment, error) {
 	}
 
 	return a, nil
+}
+
+// resolveItems fills each item that names a service offering with the
+// store's own name, price and duration, so a client cannot set its own price.
+// Clearing TotalAmount makes Create recompute it from the resolved items.
+func (s *Service) resolveItems(req *CreateAppointmentRequest) error {
+	resolved := false
+	for i := range req.Items {
+		item := &req.Items[i]
+		if item.ServiceOfferingID <= 0 {
+			continue
+		}
+		offering, err := s.repo.FindServiceOffering(item.ServiceOfferingID, req.StoreID)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return apperr.BadRequest("服务项目不存在或已下架")
+			}
+			return apperr.Internal(err)
+		}
+		item.ServiceName = offering.Name
+		item.Price = offering.Price
+		item.DurationMin = offering.DurationMin
+		resolved = true
+	}
+	if resolved {
+		req.TotalAmount = 0
+	}
+	return nil
+}
+
+// checkPetOwner rejects a pet that does not belong to the given customer.
+func (s *Service) checkPetOwner(req CreateAppointmentRequest) error {
+	if req.PetID <= 0 || req.CustomerID <= 0 {
+		return nil
+	}
+	owner, err := s.repo.FindPetOwnerID(req.PetID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return apperr.BadRequest("宠物不存在")
+		}
+		return apperr.Internal(err)
+	}
+	if owner != req.CustomerID {
+		return apperr.BadRequest("该宠物不属于所选会员")
+	}
+	return nil
+}
+
+// ListServiceOfferings returns the services the store can book.
+func (s *Service) ListServiceOfferings(storeID int64) ([]ServiceOffering, error) {
+	list, err := s.repo.ListServiceOfferings(storeID)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	return list, nil
+}
+
+// ListStations returns the store's bookable stations.
+func (s *Service) ListStations(storeID int64) ([]Station, error) {
+	list, err := s.repo.ListStations(storeID)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	return list, nil
 }
 
 // Transition performs a state machine transition on an appointment.

@@ -479,3 +479,66 @@ func TestIntegrationFailedAppointmentLeavesNoRow(t *testing.T) {
 		t.Fatalf("appointments left behind = %d, want 0", got)
 	}
 }
+
+func TestIntegrationAppointmentFormOptions(t *testing.T) {
+	e := newTestEnv(t)
+	code, resp := e.do(t, http.MethodGet, "/api/v1/appointments/service-offerings", nil)
+	if code != http.StatusOK {
+		t.Fatalf("service-offerings: %d %v", code, resp)
+	}
+	offerings, _ := resp["data"].([]interface{})
+	if len(offerings) == 0 {
+		t.Fatal("no service offerings for store 1")
+	}
+	first := offerings[0].(map[string]interface{})
+	if first["name"] == "" || first["price"].(float64) <= 0 || first["duration_min"].(float64) <= 0 {
+		t.Fatalf("offering = %v", first)
+	}
+
+	code, resp = e.do(t, http.MethodGet, "/api/v1/appointments/stations", nil)
+	if code != http.StatusOK {
+		t.Fatalf("stations: %d %v", code, resp)
+	}
+	if stations, _ := resp["data"].([]interface{}); len(stations) == 0 {
+		t.Fatal("no stations for store 1")
+	}
+}
+
+func TestIntegrationAppointmentPricedFromOffering(t *testing.T) {
+	e := newTestEnv(t)
+	station := e.newStation(t)
+	customer := e.newCustomer(t, 0)
+	var pet int64
+	e.db.Raw(`INSERT INTO pets (customer_id, name) VALUES (?, '集成测试宠物') RETURNING id`, customer).Scan(&pet)
+	price := e.scalar(t, `SELECT price FROM service_offerings WHERE id = 1`)
+	duration := e.scalar(t, `SELECT duration_min FROM service_offerings WHERE id = 1`)
+	start := time.Date(2030, 2, 1, 2, 0, 0, 0, time.UTC)
+
+	code, resp := e.do(t, http.MethodPost, "/api/v1/appointments", map[string]interface{}{
+		"customer_id": customer, "pet_id": pet, "station_id": station, "scheduled_start": start,
+		"total_amount": 1,
+		"items":        []map[string]interface{}{{"service_offering_id": 1, "service_name": "假名字", "price": 1, "duration_min": 5}},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create: %d %v", code, resp)
+	}
+	id := int64(resp["data"].(map[string]interface{})["id"].(float64))
+	if got := e.scalar(t, `SELECT total_amount FROM appointments WHERE id = ?`, id); got != price {
+		t.Fatalf("total_amount = %d, want offering price %d", got, price)
+	}
+	if got := e.scalar(t, `SELECT EXTRACT(EPOCH FROM scheduled_end - scheduled_start)::bigint / 60 FROM appointments WHERE id = ?`, id); got != duration {
+		t.Fatalf("duration = %d min, want %d", got, duration)
+	}
+	if got := e.scalar(t, `SELECT price FROM appointment_items WHERE appointment_id = ?`, id); got != price {
+		t.Fatalf("item price = %d, want %d", got, price)
+	}
+
+	other := e.newCustomer(t, 0)
+	code, _ = e.do(t, http.MethodPost, "/api/v1/appointments", map[string]interface{}{
+		"customer_id": other, "pet_id": pet, "station_id": station, "scheduled_start": start.Add(24 * time.Hour),
+		"items": []map[string]interface{}{{"service_offering_id": 1}},
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("pet of another customer: status %d, want 400", code)
+	}
+}
