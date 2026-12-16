@@ -17,7 +17,12 @@ import (
 type Service struct {
 	repo        Repository
 	settlements SettlementCreator
+	txRunner    TxRunner
 }
+
+// TxRunner runs fn in one database transaction, passing a boarding
+// repository and a settlement creator both bound to it.
+type TxRunner func(fn func(Repository, SettlementCreator) error) error
 
 type SettlementCreator interface {
 	Create(settlement.CreateSettlementRequest) (*settlement.Settlement, error)
@@ -29,6 +34,32 @@ func WithSettlementCreator(c SettlementCreator) Option {
 	return func(s *Service) {
 		s.settlements = c
 	}
+}
+
+// WithTxRunner makes check-out create its settlement in the same
+// transaction as the order update, so a failure leaves no orphan settlement.
+func WithTxRunner(r TxRunner) Option {
+	return func(s *Service) {
+		s.txRunner = r
+	}
+}
+
+func (s *Service) inTx(fn func(Repository, SettlementCreator) error) error {
+	if s.txRunner != nil {
+		return s.txRunner(fn)
+	}
+	return s.repo.WithTx(func(r Repository) error { return fn(r, s.settlements) })
+}
+
+func asAppErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ae *apperr.AppError
+	if errors.As(err, &ae) {
+		return ae
+	}
+	return apperr.Internal(err)
 }
 
 func NewService(repo Repository, opts ...Option) *Service {
@@ -55,62 +86,70 @@ func CalculateNights(checkIn, checkOut time.Time) int {
 }
 
 // CheckIn creates a boarding order and marks the room as occupied.
+// The room row is locked so two check-ins cannot take the same room.
 func (s *Service) CheckIn(req CheckInRequest) (*BoardingOrder, error) {
-	room, err := s.repo.FindRoomByID(req.RoomID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, apperr.NotFound("笼位不存在")
+	if req.PricePerNight <= 0 {
+		return nil, apperr.BadRequest("每晚价格必须大于0")
+	}
+
+	var order *BoardingOrder
+	err := s.repo.WithTx(func(r Repository) error {
+		room, err := r.FindRoomForUpdate(req.RoomID)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return apperr.NotFound("笼位不存在")
+			}
+			return apperr.Internal(err)
 		}
-		return nil, apperr.Internal(err)
-	}
-	if room.StoreID != req.StoreID {
-		// Rooms of other stores are reported as missing, not as forbidden.
-		return nil, apperr.NotFound("笼位不存在")
-	}
+		if room.StoreID != req.StoreID {
+			// Rooms of other stores are reported as missing, not as forbidden.
+			return apperr.NotFound("笼位不存在")
+		}
+		if room.Status != RoomStatusFree {
+			return apperr.New(errcode.ResourceConflict, "该笼位不可用（当前状态: "+roomStatusLabel(room.Status)+"）")
+		}
 
-	if room.Status != RoomStatusFree {
-		return nil, apperr.New(errcode.ResourceConflict, "该笼位不可用（当前状态: "+roomStatusLabel(room.Status)+"）")
-	}
+		now := time.Now().UTC()
+		source := req.Source
+		if source == 0 {
+			source = 1
+		}
 
-	now := time.Now().UTC()
-	source := req.Source
-	if source == 0 {
-		source = 1
-	}
+		order = &BoardingOrder{
+			StoreID:          req.StoreID,
+			CustomerID:       req.CustomerID,
+			PetID:            req.PetID,
+			RoomID:           &req.RoomID,
+			RoomTypeSnapshot: req.RoomTypeCode,
+			PricePerNight:    req.PricePerNight,
+			Status:           StatusCheckedIn,
+			Source:           source,
+			PlannedCheckIn:   req.PlannedCheckIn,
+			PlannedCheckOut:  req.PlannedCheckOut,
+			ActualCheckIn:    &now,
+			Remark:           req.Remark,
+		}
+		if err := r.CreateOrder(order); err != nil {
+			return apperr.Internal(err)
+		}
 
-	order := &BoardingOrder{
-		StoreID:          req.StoreID,
-		CustomerID:       req.CustomerID,
-		PetID:            req.PetID,
-		RoomID:           &req.RoomID,
-		RoomTypeSnapshot: req.RoomTypeCode,
-		PricePerNight:    req.PricePerNight,
-		Status:           StatusCheckedIn,
-		Source:           source,
-		PlannedCheckIn:   req.PlannedCheckIn,
-		PlannedCheckOut:  req.PlannedCheckOut,
-		ActualCheckIn:    &now,
-		Remark:           req.Remark,
+		room.Status = RoomStatusOccupied
+		if err := r.UpdateRoom(room); err != nil {
+			return apperr.Internal(err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, asAppErr(err)
 	}
-
-	if err := s.repo.CreateOrder(order); err != nil {
-		return nil, apperr.Internal(err)
-	}
-
-	// Mark room as occupied
-	room.Status = RoomStatusOccupied
-	if err := s.repo.UpdateRoom(room); err != nil {
-		return nil, apperr.Internal(err)
-	}
-
 	return order, nil
 }
 
 // CheckOut completes a boarding order and calculates billing.
 func (s *Service) CheckOut(id, storeID int64) (*CheckOutResponse, error) {
 	var response CheckOutResponse
-	err := s.repo.WithTx(func(txRepo Repository) error {
-		order, err := txRepo.FindOrderByID(id, storeID)
+	err := s.inTx(func(txRepo Repository, settlements SettlementCreator) error {
+		order, err := txRepo.FindOrderForUpdate(id, storeID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return apperr.NotFound("寄养订单不存在")
@@ -131,13 +170,13 @@ func (s *Service) CheckOut(id, storeID int64) (*CheckOutResponse, error) {
 		order.Nights = &nights
 		order.TotalAmount = &totalAmount
 
-		if s.settlements != nil {
-			created, err := s.settlements.Create(settlement.CreateSettlementRequest{
+		if settlements != nil {
+			created, err := settlements.Create(settlement.CreateSettlementRequest{
 				StoreID:    order.StoreID,
 				CustomerID: order.CustomerID,
 				BizType:    settlement.BizBoarding,
 				Items: []settlement.SettlementItemRequest{{
-					SourceType: "boarding",
+					SourceType: "boarding_order",
 					SourceID:   order.ID,
 					Name:       "寄养服务",
 					UnitPrice:  order.PricePerNight,
@@ -156,7 +195,7 @@ func (s *Service) CheckOut(id, storeID int64) (*CheckOutResponse, error) {
 
 		// Mark room as cleaning
 		if order.RoomID != nil {
-			room, err := txRepo.FindRoomByID(*order.RoomID)
+			room, err := txRepo.FindRoomForUpdate(*order.RoomID)
 			if err == nil {
 				room.Status = RoomStatusCleaning
 				if err := txRepo.UpdateRoom(room); err != nil {
@@ -188,7 +227,7 @@ func (s *Service) Cancel(id, storeID, operatorID int64, reason string) error {
 	}
 
 	err := s.repo.WithTx(func(txRepo Repository) error {
-		order, err := txRepo.FindOrderByID(id, storeID)
+		order, err := txRepo.FindOrderForUpdate(id, storeID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return apperr.NotFound("寄养订单不存在")
@@ -212,7 +251,7 @@ func (s *Service) Cancel(id, storeID, operatorID int64, reason string) error {
 		}
 
 		if order.RoomID != nil {
-			room, err := txRepo.FindRoomByID(*order.RoomID)
+			room, err := txRepo.FindRoomForUpdate(*order.RoomID)
 			if err == nil {
 				room.Status = RoomStatusFree
 				if err := txRepo.UpdateRoom(room); err != nil {

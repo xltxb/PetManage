@@ -8,54 +8,90 @@ export interface StoreInfo {
   role: string
 }
 
+interface TokenResponse {
+  access: string
+  refresh: string
+  stores?: StoreInfo[]
+  current_store_id?: number
+}
+
+function loadStores(): StoreInfo[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem('stores') || '[]')
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
 export const useAuthStore = defineStore('auth', () => {
   const accessToken = ref(localStorage.getItem('access') || '')
   const refreshToken = ref(localStorage.getItem('refresh') || '')
-  const stores = ref<StoreInfo[]>([])
+  const stores = ref<StoreInfo[]>(loadStores())
   const currentStoreId = ref<number>(Number(localStorage.getItem('storeId')) || 0)
   const currentRole = ref(localStorage.getItem('role') || '')
   const userDisplayName = ref('')
 
   const isLoggedIn = computed(() => !!accessToken.value)
 
+  function setTokens(access: string, refresh: string) {
+    accessToken.value = access
+    refreshToken.value = refresh
+    localStorage.setItem('access', access)
+    localStorage.setItem('refresh', refresh)
+  }
+
+  // The access token is scoped to one store; X-Store-Id must always match it.
+  function setCurrentStore(storeId: number) {
+    const store = stores.value.find((s) => s.id === storeId)
+    if (!store) return
+    currentStoreId.value = store.id
+    currentRole.value = store.role
+    localStorage.setItem('storeId', String(store.id))
+    localStorage.setItem('role', store.role)
+  }
+
+  function applyTokenResponse(data: TokenResponse) {
+    setTokens(data.access, data.refresh)
+    if (data.stores) {
+      stores.value = data.stores
+      localStorage.setItem('stores', JSON.stringify(data.stores))
+    }
+    const storeId = data.current_store_id || stores.value[0]?.id
+    if (storeId) setCurrentStore(storeId)
+  }
+
   async function login(username: string, password: string) {
     const { data } = await client.post('/auth/login', { username, password })
-    accessToken.value = data.data.access
-    refreshToken.value = data.data.refresh
-    stores.value = data.data.stores
-    if (stores.value.length > 0) {
-      currentStoreId.value = stores.value[0].id
-      currentRole.value = stores.value[0].role
-      localStorage.setItem('storeId', String(currentStoreId.value))
-      localStorage.setItem('role', currentRole.value)
-    }
-    localStorage.setItem('access', accessToken.value)
-    localStorage.setItem('refresh', refreshToken.value)
+    applyTokenResponse(data.data)
   }
 
-  async function tryRefresh(): Promise<boolean> {
-    try {
-      const { data } = await client.post('/auth/refresh', {
-        refresh_token: refreshToken.value,
-      })
-      accessToken.value = data.data.access
-      refreshToken.value = data.data.refresh
-      localStorage.setItem('access', accessToken.value)
-      localStorage.setItem('refresh', refreshToken.value)
-      return true
-    } catch {
-      return false
+  // Concurrent 401s share one refresh request instead of each starting one.
+  let refreshing: Promise<boolean> | null = null
+
+  function tryRefresh(): Promise<boolean> {
+    if (!refreshToken.value) return Promise.resolve(false)
+    if (!refreshing) {
+      refreshing = client
+        .post('/auth/refresh', { refresh_token: refreshToken.value })
+        .then(({ data }) => {
+          applyTokenResponse(data.data)
+          return true
+        })
+        .catch(() => false)
+        .finally(() => {
+          refreshing = null
+        })
     }
+    return refreshing
   }
 
-  function switchStore(storeId: number) {
-    const store = stores.value.find((s) => s.id === storeId)
-    if (store) {
-      currentStoreId.value = store.id
-      currentRole.value = store.role
-      localStorage.setItem('storeId', String(store.id))
-      localStorage.setItem('role', store.role)
-    }
+  // Asks the backend for a token scoped to the new store; the old token
+  // would be rejected by the store-scope check.
+  async function switchStore(storeId: number) {
+    const { data } = await client.post('/auth/switch-store', { store_id: storeId })
+    setTokens(data.data.access, data.data.refresh)
+    setCurrentStore(storeId)
   }
 
   function logout() {

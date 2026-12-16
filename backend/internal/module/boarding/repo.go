@@ -4,11 +4,16 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Repository defines the data access interface for boarding.
 type Repository interface {
 	FindRoomByID(roomID int64) (*BoardingRoom, error)
+	// FindRoomForUpdate and FindOrderForUpdate lock the row until the
+	// surrounding transaction ends. Call them inside WithTx.
+	FindRoomForUpdate(roomID int64) (*BoardingRoom, error)
+	FindOrderForUpdate(id, storeID int64) (*BoardingOrder, error)
 	FindFreeRoom(storeID, roomTypeID int64) (*BoardingRoom, error)
 	FindOrderByID(id, storeID int64) (*BoardingOrder, error)
 	UpdateRoom(r *BoardingRoom) error
@@ -32,6 +37,19 @@ func (r *repo) FindRoomByID(roomID int64) (*BoardingRoom, error) {
 	var room BoardingRoom
 	err := r.db.First(&room, roomID).Error
 	return &room, err
+}
+
+func (r *repo) FindRoomForUpdate(roomID int64) (*BoardingRoom, error) {
+	var room BoardingRoom
+	err := r.db.Clauses(clause.Locking{Strength: "UPDATE"}).First(&room, roomID).Error
+	return &room, err
+}
+
+func (r *repo) FindOrderForUpdate(id, storeID int64) (*BoardingOrder, error) {
+	var o BoardingOrder
+	err := r.db.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id = ? AND store_id = ? AND deleted_at IS NULL", id, storeID).First(&o).Error
+	return &o, err
 }
 
 func (r *repo) FindFreeRoom(storeID, roomTypeID int64) (*BoardingRoom, error) {

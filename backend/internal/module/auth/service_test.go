@@ -303,3 +303,47 @@ func TestLoginAfterExpiredLockAllowsFreshAttempts(t *testing.T) {
 		t.Fatalf("correct password after expired lock: %v", err)
 	}
 }
+
+func TestRefreshKeepsLastUsedStore(t *testing.T) {
+	repo := newMockRepo()
+	last := int64(2)
+	repo.users["admin"] = &User{ID: 1, Username: "admin", PasswordHash: mustHashPassword("pawprint123"), Status: 1, LastStoreID: &last}
+	repo.stores[1] = []StoreInfo{{ID: 1, Name: "旗舰店", Role: "store_manager"}, {ID: 2, Name: "分店", Role: "front_desk"}}
+	svc := NewService(repo, "access-secret-32-chars-minimum!!", "refresh-secret-32-chars-minimum!!")
+
+	login, err := svc.Login("admin", "pawprint123")
+	if err != nil {
+		t.Fatalf("Login error = %v", err)
+	}
+	if login.CurrentStoreID != 2 {
+		t.Fatalf("login store = %d, want last-used store 2", login.CurrentStoreID)
+	}
+
+	refreshed, err := svc.RefreshToken(login.RefreshToken)
+	if err != nil {
+		t.Fatalf("RefreshToken error = %v", err)
+	}
+	claims, err := svc.ParseAccessToken(refreshed.AccessToken)
+	if err != nil {
+		t.Fatalf("ParseAccessToken error = %v", err)
+	}
+	if claims.StoreID != 2 || claims.Role != "front_desk" || refreshed.CurrentStoreID != 2 {
+		t.Fatalf("refreshed token store=%d role=%s current=%d, want store 2 front_desk", claims.StoreID, claims.Role, refreshed.CurrentStoreID)
+	}
+}
+
+func TestLoginFallsBackToFirstStoreWhenLastStoreRevoked(t *testing.T) {
+	repo := newMockRepo()
+	revoked := int64(9)
+	repo.users["admin"] = &User{ID: 1, Username: "admin", PasswordHash: mustHashPassword("pawprint123"), Status: 1, LastStoreID: &revoked}
+	repo.stores[1] = []StoreInfo{{ID: 1, Name: "旗舰店", Role: "store_manager"}}
+	svc := NewService(repo, "access-secret-32-chars-minimum!!", "refresh-secret-32-chars-minimum!!")
+
+	login, err := svc.Login("admin", "pawprint123")
+	if err != nil {
+		t.Fatalf("Login error = %v", err)
+	}
+	if login.CurrentStoreID != 1 {
+		t.Fatalf("login store = %d, want 1", login.CurrentStoreID)
+	}
+}

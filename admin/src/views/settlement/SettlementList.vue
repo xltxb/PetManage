@@ -49,7 +49,14 @@
             <option value="mixed">混合</option>
           </select>
         </label>
-        <label class="label">来源类型<input v-model.trim="form.source_type" class="field" required /></label>
+        <label class="label">来源类型
+          <select v-model="form.source_type" class="field">
+            <option value="appointment">预约服务</option>
+            <option value="product">商品（扣库存）</option>
+            <option value="boarding_order">寄养订单</option>
+            <option value="recharge">充值</option>
+          </select>
+        </label>
         <label class="label">来源ID<input v-model.number="form.source_id" class="field" type="number" min="0" /></label>
         <label class="label">项目名称<input v-model.trim="form.name" class="field" required /></label>
         <label class="label">单价（分）<input v-model.number="form.unit_price" class="field" type="number" min="1" required /></label>
@@ -82,7 +89,7 @@ const error = ref('')
 const form = reactive({
   customer_id: 0,
   biz_type: 'service',
-  source_type: 'manual',
+  source_type: 'appointment',
   source_id: 0,
   name: '手工项目',
   unit_price: 1000,

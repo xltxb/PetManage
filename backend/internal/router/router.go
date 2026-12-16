@@ -48,7 +48,7 @@ func Setup(db *gorm.DB, cfg *config.Config) *gin.Engine {
 	authRepo := auth.NewRepository(db)
 	authSvc := auth.NewService(authRepo, cfg.JWT.AccessSecret, cfg.JWT.RefreshSecret)
 	authHandler := auth.NewHandler(authSvc)
-	auth.RegisterRoutes(v1, authHandler, loginLimit)
+	auth.RegisterRoutes(v1, authHandler, loginLimit, middleware.AuthRequired(authSvc))
 
 	// Protected routes (require JWT + store scope)
 	protected := v1.Group("")
@@ -110,18 +110,47 @@ func Setup(db *gorm.DB, cfg *config.Config) *gin.Engine {
 
 	// Settlement
 	setRepo := settlement.NewRepository(db)
+	// Every settlement operation writes settlement, member and inventory rows
+	// through services bound to one transaction, so it commits all or nothing.
+	settlementTxDeps := func(tx *gorm.DB) settlement.Deps {
+		txRepo := settlement.NewRepository(tx)
+		return settlement.Deps{
+			Repo:    txRepo,
+			Members: member.NewService(member.NewRepository(tx), member.WithSettings(settingSvc)),
+			Inventory: inventory.NewService(inventory.NewRepository(tx),
+				inventory.WithNotifier(notifSvc), inventory.WithSettings(settingSvc)),
+			Prints: txRepo,
+		}
+	}
+	settlementTxRunner := func(fn func(settlement.Deps) error) error {
+		return db.Transaction(func(tx *gorm.DB) error { return fn(settlementTxDeps(tx)) })
+	}
 	setSvc := settlement.NewService(
 		setRepo,
 		settlement.WithMemberEffects(memberSvc),
 		settlement.WithInventoryEffects(invSvc),
 		settlement.WithPrintJobs(setRepo),
+		settlement.WithTxRunner(settlementTxRunner),
 	)
 	setHandler := settlement.NewHandler(setSvc)
 	settlement.RegisterRoutes(protected, setHandler, authSvc, idem)
 
 	// Boarding
 	boardingRepo := boarding.NewRepository(db)
-	boardingSvc := boarding.NewService(boardingRepo, boarding.WithSettlementCreator(setSvc))
+	boardingSvc := boarding.NewService(boardingRepo,
+		boarding.WithSettlementCreator(setSvc),
+		// Check-out creates its settlement inside the order's transaction.
+		boarding.WithTxRunner(func(fn func(boarding.Repository, boarding.SettlementCreator) error) error {
+			return db.Transaction(func(tx *gorm.DB) error {
+				txSettlements := settlement.NewService(settlement.NewRepository(tx),
+					settlement.WithTxRunner(func(inner func(settlement.Deps) error) error {
+						return inner(settlementTxDeps(tx))
+					}),
+				)
+				return fn(boarding.NewRepository(tx), txSettlements)
+			})
+		}),
+	)
 	boardingHandler := boarding.NewHandler(boardingSvc)
 	boarding.RegisterRoutes(protected, boardingHandler, authSvc, idem)
 

@@ -11,6 +11,9 @@ type LoginResponse struct {
 	AccessToken  string      `json:"access"`
 	RefreshToken string      `json:"refresh"`
 	Stores       []StoreInfo `json:"stores"`
+	// CurrentStoreID is the store the access token is scoped to: the user's
+	// last-used store when they still have access to it, else the first.
+	CurrentStoreID int64 `json:"current_store_id"`
 }
 
 // StoreInfo is a store the user has access to, with their role.

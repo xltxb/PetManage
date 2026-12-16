@@ -1,10 +1,18 @@
 package member
 
-import "gorm.io/gorm"
+import (
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
 
 // Repository defines the data access interface for members.
 type Repository interface {
 	FindCustomerByID(id int64) (*Customer, error)
+	// FindCustomerForUpdate loads a customer and locks the row until the
+	// surrounding transaction ends. Call it inside WithTx.
+	FindCustomerForUpdate(id int64) (*Customer, error)
+	// WithTx runs fn in a transaction (a savepoint when already in one).
+	WithTx(fn func(Repository) error) error
 	UpdateCustomer(c *Customer) error
 	CreateWalletTx(tx *WalletTransaction) error
 	CreatePointsTx(tx *PointsTransaction) error
@@ -24,6 +32,19 @@ func (r *repo) FindCustomerByID(id int64) (*Customer, error) {
 	var c Customer
 	err := r.db.Where("id = ? AND deleted_at IS NULL", id).First(&c).Error
 	return &c, err
+}
+
+func (r *repo) FindCustomerForUpdate(id int64) (*Customer, error) {
+	var c Customer
+	err := r.db.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id = ? AND deleted_at IS NULL", id).First(&c).Error
+	return &c, err
+}
+
+func (r *repo) WithTx(fn func(Repository) error) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		return fn(&repo{db: tx})
+	})
 }
 
 func (r *repo) UpdateCustomer(c *Customer) error {

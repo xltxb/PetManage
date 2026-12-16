@@ -59,7 +59,7 @@ func TestCheckInHandlerRoomNotFree(t *testing.T) {
 	svc := NewService(repo)
 	router := setupBoardingRouter(svc)
 
-	body, _ := json.Marshal(CheckInRequest{RoomID: 1})
+	body, _ := json.Marshal(CheckInRequest{RoomID: 1, PricePerNight: 8800})
 	req := httptest.NewRequest("POST", "/api/v1/boarding-orders/check-in", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()

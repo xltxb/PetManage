@@ -85,23 +85,36 @@ func (s *Service) Login(username, password string) (*LoginResponse, error) {
 		return nil, apperr.Forbidden("未分配到任何门店")
 	}
 
-	firstStoreID := stores[0].ID
-	firstRole := stores[0].Role
+	return s.issueLoginTokens(user, stores)
+}
 
-	access, err := s.issueAccess(user.ID, firstStoreID, firstRole)
+// issueLoginTokens scopes a new token pair to the user's last-used store
+// when they still have access to it, else to their first store.
+func (s *Service) issueLoginTokens(user *User, stores []StoreInfo) (*LoginResponse, error) {
+	current := stores[0]
+	if user.LastStoreID != nil {
+		for _, st := range stores {
+			if st.ID == *user.LastStoreID {
+				current = st
+				break
+			}
+		}
+	}
+
+	access, err := s.issueAccess(user.ID, current.ID, current.Role)
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
-
 	refresh, err := s.issueRefresh(user.ID)
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
 
 	return &LoginResponse{
-		AccessToken:  access,
-		RefreshToken: refresh,
-		Stores:       stores,
+		AccessToken:    access,
+		RefreshToken:   refresh,
+		Stores:         stores,
+		CurrentStoreID: current.ID,
 	}, nil
 }
 
@@ -125,18 +138,14 @@ func (s *Service) RefreshToken(refreshToken string) (*LoginResponse, error) {
 	}
 
 	stores, err := s.repo.FindUserStores(user.ID)
-	if err != nil || len(stores) == 0 {
+	if err != nil {
 		return nil, apperr.Internal(err)
 	}
+	if len(stores) == 0 {
+		return nil, apperr.Forbidden("未分配到任何门店")
+	}
 
-	access, _ := s.issueAccess(user.ID, stores[0].ID, stores[0].Role)
-	refresh, _ := s.issueRefresh(user.ID)
-
-	return &LoginResponse{
-		AccessToken:  access,
-		RefreshToken: refresh,
-		Stores:       stores,
-	}, nil
+	return s.issueLoginTokens(user, stores)
 }
 
 // SwitchStore validates the user has access to the target store and issues new scoped tokens.

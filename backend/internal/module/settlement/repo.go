@@ -7,12 +7,17 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Repository defines the data access interface for settlements.
 type Repository interface {
 	// FindByID loads a settlement in storeID; storeID 0 is the super_admin wildcard.
 	FindByID(id, storeID int64) (*Settlement, error)
+	// FindByIDForUpdate is FindByID that also locks the row until the
+	// surrounding transaction ends.
+	FindByIDForUpdate(id, storeID int64) (*Settlement, error)
+	FindPayments(settlementID int64) ([]Payment, error)
 	Create(s *Settlement) error
 	Update(s *Settlement) error
 	CreateItems(items []SettlementItem) error
@@ -40,6 +45,22 @@ func (r *repo) FindByID(id, storeID int64) (*Settlement, error) {
 	}
 	err := q.First(&s).Error
 	return &s, err
+}
+
+func (r *repo) FindByIDForUpdate(id, storeID int64) (*Settlement, error) {
+	var s Settlement
+	q := r.db.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id)
+	if storeID > 0 {
+		q = q.Where("store_id = ?", storeID)
+	}
+	err := q.First(&s).Error
+	return &s, err
+}
+
+func (r *repo) FindPayments(settlementID int64) ([]Payment, error) {
+	var payments []Payment
+	err := r.db.Where("settlement_id = ?", settlementID).Order("id").Find(&payments).Error
+	return payments, err
 }
 
 func (r *repo) Create(s *Settlement) error {

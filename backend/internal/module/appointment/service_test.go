@@ -1,6 +1,7 @@
 package appointment
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ type mockRepo struct {
 	appointments   map[int64]*Appointment
 	nextID         int64
 	conflictExists bool
+	checkedEnd     time.Time
 	findErr        error
 	createErr      error
 	updateErr      error
@@ -43,8 +45,28 @@ func (m *mockRepo) FindByIDWithStore(id, storeID int64) (*Appointment, error) {
 }
 
 func (m *mockRepo) CheckResourceConflict(storeID, stationID int64, start, end time.Time, excludeID int64) (bool, error) {
+	m.checkedEnd = end
 	return m.conflictExists, nil
 }
+
+func (m *mockRepo) ListStationBookings(storeID, stationID int64, start, end time.Time) ([]Appointment, error) {
+	var list []Appointment
+	for _, a := range m.appointments {
+		if a.StoreID != storeID || a.StationID == nil || *a.StationID != stationID {
+			continue
+		}
+		if a.Status == StatusCancelled || a.Status == StatusNoShow || a.Status == StatusCompleted {
+			continue
+		}
+		if a.ScheduledStart.Before(end) && a.ScheduledEnd.After(start) {
+			list = append(list, *a)
+		}
+	}
+	return list, nil
+}
+
+func (m *mockRepo) LockStation(storeID, stationID int64) error { return nil }
+func (m *mockRepo) WithTx(fn func(Repository) error) error     { return fn(m) }
 
 func (m *mockRepo) Create(a *Appointment) error {
 	if m.createErr != nil {
@@ -346,5 +368,67 @@ func TestGetAvailableSlotsUsesConfiguredBusinessHours(t *testing.T) {
 		if slots[i] != want[i] {
 			t.Fatalf("slots = %#v, want %#v", slots, want)
 		}
+	}
+}
+
+func TestCreateChecksConflictWithEndComputedFromItems(t *testing.T) {
+	repo := newMockRepo()
+	svc := NewService(repo)
+	start := time.Date(2026, 6, 3, 2, 30, 0, 0, time.UTC)
+
+	_, err := svc.Create(CreateAppointmentRequest{
+		StoreID: 1, StationID: 3, ScheduledStart: start,
+		Items: []CreateAppointmentItem{{ServiceName: "洗护", Price: 8800, DurationMin: 60}},
+	})
+	if err != nil {
+		t.Fatalf("Create error = %v", err)
+	}
+	if want := start.Add(time.Hour); !repo.checkedEnd.Equal(want) {
+		t.Fatalf("conflict checked with end %v, want %v", repo.checkedEnd, want)
+	}
+}
+
+func TestCreateRejectsInvalidTimeRange(t *testing.T) {
+	start := time.Date(2026, 6, 3, 2, 30, 0, 0, time.UTC)
+	cases := map[string]CreateAppointmentRequest{
+		"no end, no duration": {StoreID: 1, ScheduledStart: start},
+		"end before start":    {StoreID: 1, ScheduledStart: start, ScheduledEnd: start.Add(-time.Hour)},
+		"no start":            {StoreID: 1, Items: []CreateAppointmentItem{{DurationMin: 30}}},
+	}
+	for name, req := range cases {
+		repo := newMockRepo()
+		if _, err := NewService(repo).Create(req); err == nil {
+			t.Fatalf("%s: Create should fail", name)
+		}
+		if len(repo.appointments) != 0 {
+			t.Fatalf("%s: appointment created", name)
+		}
+	}
+}
+
+func TestGetAvailableSlotsIgnoresReleasedBookings(t *testing.T) {
+	repo := newMockRepo()
+	loc, _ := time.LoadLocation("Asia/Shanghai")
+	station := int64(1)
+	at := func(h, m int) time.Time { return time.Date(2026, 6, 3, h, m, 0, 0, loc) }
+	for i, st := range []string{StatusCancelled, StatusNoShow} {
+		repo.appointments[int64(i+1)] = &Appointment{ID: int64(i + 1), StoreID: 1, StationID: &station, Status: st,
+			ScheduledStart: at(10, 0), ScheduledEnd: at(10, 30)}
+	}
+	repo.appointments[3] = &Appointment{ID: 3, StoreID: 1, StationID: &station, Status: StatusPending,
+		ScheduledStart: at(11, 0), ScheduledEnd: at(11, 30)}
+	svc := NewService(repo, WithSettings(fakeSettingsProvider{
+		settings: map[string]interface{}{
+			"store.business_hours": map[string]interface{}{"open": "10:00", "close": "12:00"},
+		},
+	}))
+
+	slots, err := svc.GetAvailableSlots(1, station, time.Date(2026, 6, 3, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("GetAvailableSlots error = %v", err)
+	}
+	want := []string{"10:00-10:30", "10:30-11:00", "11:30-12:00"}
+	if fmt.Sprint(slots) != fmt.Sprint(want) {
+		t.Fatalf("slots = %v, want %v (cancelled/no-show free, pending blocks)", slots, want)
 	}
 }
