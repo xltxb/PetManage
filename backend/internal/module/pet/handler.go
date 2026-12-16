@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"pawprint/backend/internal/pkg/apperr"
+	"pawprint/backend/internal/pkg/authctx"
 	"pawprint/backend/internal/pkg/response"
 )
 
@@ -62,6 +63,7 @@ func (h *Handler) AddHealthRecord(c *gin.Context) {
 		response.Error(c, apperr.BadRequest("参数校验失败"))
 		return
 	}
+	req.OperatorID = authctx.UserID(c)
 	if err := h.svc.AddHealthRecord(petID, req); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return

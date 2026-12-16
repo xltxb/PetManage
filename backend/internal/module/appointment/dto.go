@@ -17,7 +17,7 @@ type CreateAppointmentRequest struct {
 	TotalAmount    int64                   `json:"total_amount"`
 	Remark         string                  `json:"remark"`
 	Items          []CreateAppointmentItem `json:"items"`
-	CreatedBy      int64                   `json:"created_by"`
+	CreatedBy      int64                   `json:"-"` // set from the JWT, never from the body
 }
 
 // CreateAppointmentItem is an item in the create request.

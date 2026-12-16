@@ -243,3 +243,31 @@ func TestNoDowngrade(t *testing.T) {
 		t.Error("should not upgrade (already at highest for spend)")
 	}
 }
+
+func TestRechargeRejectsNonPositiveAmount(t *testing.T) {
+	for _, amount := range []int64{0, -10000} {
+		repo := newMockRepo()
+		repo.customers[1] = &Customer{ID: 1, WalletBalance: 20000, TierID: 2}
+		svc := NewService(repo)
+
+		if err := svc.Recharge(1, amount, 1, 3, ""); err == nil {
+			t.Fatalf("Recharge(%d) should fail", amount)
+		}
+		if repo.customers[1].WalletBalance != 20000 {
+			t.Fatalf("Recharge(%d) changed balance to %d", amount, repo.customers[1].WalletBalance)
+		}
+	}
+}
+
+func TestWalletConsumeRejectsNegativeAmount(t *testing.T) {
+	repo := newMockRepo()
+	repo.customers[1] = &Customer{ID: 1, WalletBalance: 20000, TierID: 2}
+	svc := NewService(repo)
+
+	if err := svc.WalletConsume(1, -5000, 1, 3, "负数消费"); err == nil {
+		t.Fatal("negative consume should fail")
+	}
+	if repo.customers[1].WalletBalance != 20000 {
+		t.Fatalf("balance = %d, want 20000", repo.customers[1].WalletBalance)
+	}
+}

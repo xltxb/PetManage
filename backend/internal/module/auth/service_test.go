@@ -273,3 +273,33 @@ func TestGetPermissions(t *testing.T) {
 		t.Errorf("perms count = %d, want 2", len(perms))
 	}
 }
+
+func TestLoginAfterExpiredLockAllowsFreshAttempts(t *testing.T) {
+	repo := newMockRepo()
+	expired := time.Now().UTC().Add(-time.Minute)
+	repo.users["admin"] = &User{
+		ID:               1,
+		Username:         "admin",
+		PasswordHash:     mustHashPassword("pawprint123"),
+		Status:           1,
+		FailedLoginCount: 5,
+		LockedUntil:      &expired,
+	}
+	repo.stores[1] = []StoreInfo{{ID: 1, Name: "旗舰店", Role: "super_admin"}}
+	svc := NewService(repo, "access-secret-32-chars-minimum!!", "refresh-secret-32-chars-minimum!!")
+
+	// One typo after the lock expired must not re-lock the account.
+	if _, err := svc.Login("admin", "wrong-password"); err == nil {
+		t.Fatal("wrong password should fail")
+	}
+	u := repo.users["admin"]
+	if u.FailedLoginCount != 1 {
+		t.Fatalf("FailedLoginCount = %d, want 1", u.FailedLoginCount)
+	}
+	if u.LockedUntil != nil {
+		t.Fatalf("account re-locked after one failure: %v", u.LockedUntil)
+	}
+	if _, err := svc.Login("admin", "pawprint123"); err != nil {
+		t.Fatalf("correct password after expired lock: %v", err)
+	}
+}

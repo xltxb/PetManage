@@ -26,6 +26,7 @@ type Service struct {
 	repo         Repository
 	appointments AppointmentCreator
 	settings     SettingsProvider
+	tokenSecret  string
 }
 
 type SettingsProvider interface {
@@ -65,9 +66,14 @@ func (s *Service) MockLogin(req LoginRequest) (*LoginResponse, error) {
 		return nil, apperr.Internal(err)
 	}
 
+	token, err := s.issueCustomerToken(customer.ID)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+
 	return &LoginResponse{
 		CustomerID: customer.ID,
-		Token:      "mock-wx-" + strconv.FormatInt(customer.ID, 10),
+		Token:      token,
 	}, nil
 }
 
@@ -89,6 +95,16 @@ func (s *Service) CreateAppointment(customerID int64, req CreateAppointmentReque
 	}
 	if !enabled {
 		return nil, apperr.BadRequest("线上预约已关闭，请联系门店预约")
+	}
+	ownerID, err := s.repo.FindPetOwnerID(req.PetID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, apperr.NotFound("宠物不存在")
+		}
+		return nil, apperr.Internal(err)
+	}
+	if ownerID != customerID {
+		return nil, apperr.Forbidden("只能为自己的宠物预约")
 	}
 	offering, err := s.repo.FindOffering(req.ServiceOfferingID, req.StoreID)
 	if err != nil {
@@ -113,7 +129,7 @@ func (s *Service) CreateAppointment(customerID int64, req CreateAppointmentReque
 	})
 }
 
-func (s *Service) CancelAppointment(storeID, appointmentID int64, now time.Time) error {
+func (s *Service) CancelAppointment(customerID, storeID, appointmentID int64, now time.Time) error {
 	manager, ok := s.appointments.(appointmentManager)
 	if !ok {
 		return apperr.Internal(errors.New("appointment cancellation service not configured"))
@@ -121,6 +137,10 @@ func (s *Service) CancelAppointment(storeID, appointmentID int64, now time.Time)
 	appt, err := manager.GetByID(appointmentID, storeID)
 	if err != nil {
 		return err
+	}
+	if appt.CustomerID == nil || *appt.CustomerID != customerID {
+		// Same response as a missing appointment so IDs cannot be probed.
+		return apperr.NotFound("预约不存在")
 	}
 	deadlineHours, err := s.cancelDeadlineHours(storeID)
 	if err != nil {

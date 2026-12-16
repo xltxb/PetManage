@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"pawprint/backend/internal/pkg/apperr"
+	"pawprint/backend/internal/pkg/authctx"
 	"pawprint/backend/internal/pkg/pagination"
 	"pawprint/backend/internal/pkg/response"
 )
@@ -46,7 +47,7 @@ func (h *Handler) Pay(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.Pay(id, req.Amount, req.Method, req.OperatorID); err != nil {
+	if err := h.svc.Pay(id, authctx.StoreID(c), req.Amount, req.Method, authctx.UserID(c)); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -62,7 +63,7 @@ func (h *Handler) Refund(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.Refund(id, req.OperatorID, req.Reason); err != nil {
+	if err := h.svc.Refund(id, authctx.StoreID(c), authctx.UserID(c), req.Reason); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -73,7 +74,7 @@ func (h *Handler) Refund(c *gin.Context) {
 func (h *Handler) Void(c *gin.Context) {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
 
-	if err := h.svc.Void(id); err != nil {
+	if err := h.svc.Void(id, authctx.StoreID(c)); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}

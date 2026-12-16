@@ -24,9 +24,9 @@ func newMockRepo() *mockRepo {
 	return &mockRepo{settlements: make(map[int64]*Settlement), items: make(map[int64][]SettlementItem), nextID: 100}
 }
 
-func (m *mockRepo) FindByID(id int64) (*Settlement, error) {
+func (m *mockRepo) FindByID(id, storeID int64) (*Settlement, error) {
 	s, ok := m.settlements[id]
-	if !ok {
+	if !ok || (storeID > 0 && s.StoreID != storeID) {
 		return nil, gorm.ErrRecordNotFound
 	}
 	return s, m.findErr
@@ -171,7 +171,7 @@ func TestPaySettlement(t *testing.T) {
 	repo.settlements[1] = &Settlement{ID: 1, StoreID: 1, Status: StatusUnpaid, TotalAmount: 26800}
 	svc := NewService(repo)
 
-	err := svc.Pay(1, 26800, "cash", 3)
+	err := svc.Pay(1, 1, 26800, "cash", 3)
 	if err != nil {
 		t.Fatalf("Pay() error: %v", err)
 	}
@@ -190,7 +190,7 @@ func TestPayWalletSettlementDeductsWalletInventoryAndAwardsPoints(t *testing.T) 
 	prints := &fakePrintJobs{}
 	svc := NewService(repo, WithMemberEffects(memberSvc), WithInventoryEffects(inventorySvc), WithPrintJobs(prints))
 
-	err := svc.Pay(1, 26800, PayWallet, 9)
+	err := svc.Pay(1, 1, 26800, PayWallet, 9)
 	if err != nil {
 		t.Fatalf("Pay error = %v", err)
 	}
@@ -210,7 +210,7 @@ func TestPayWechatReturnsPaymentNotEnabledCode(t *testing.T) {
 	repo.settlements[1] = &Settlement{ID: 1, StoreID: 1, Status: StatusUnpaid, TotalAmount: 26800}
 	svc := NewService(repo)
 
-	err := svc.Pay(1, 26800, PayWechat, 9)
+	err := svc.Pay(1, 1, 26800, PayWechat, 9)
 	var appErr *apperr.AppError
 	if !errors.As(err, &appErr) || appErr.Code != errcode.PaymentNotEnabled {
 		t.Fatalf("err = %v, want payment not enabled", err)
@@ -219,10 +219,10 @@ func TestPayWechatReturnsPaymentNotEnabledCode(t *testing.T) {
 
 func TestPaySettlementAlreadyPaid(t *testing.T) {
 	repo := newMockRepo()
-	repo.settlements[1] = &Settlement{ID: 1, Status: StatusPaid, TotalAmount: 26800}
+	repo.settlements[1] = &Settlement{ID: 1, StoreID: 1, Status: StatusPaid, TotalAmount: 26800}
 	svc := NewService(repo)
 
-	err := svc.Pay(1, 26800, "cash", 3)
+	err := svc.Pay(1, 1, 26800, "cash", 3)
 	if err == nil {
 		t.Fatal("expected error for already paid settlement")
 	}
@@ -230,10 +230,10 @@ func TestPaySettlementAlreadyPaid(t *testing.T) {
 
 func TestRefundSettlement(t *testing.T) {
 	repo := newMockRepo()
-	repo.settlements[1] = &Settlement{ID: 1, Status: StatusPaid, TotalAmount: 26800, PaidAmount: 26800}
+	repo.settlements[1] = &Settlement{ID: 1, StoreID: 1, Status: StatusPaid, TotalAmount: 26800, PaidAmount: 26800}
 	svc := NewService(repo)
 
-	err := svc.Refund(1, 3, "顾客要求退款")
+	err := svc.Refund(1, 1, 3, "顾客要求退款")
 	if err != nil {
 		t.Fatalf("Refund() error: %v", err)
 	}
@@ -271,7 +271,7 @@ func TestRefundSettlementReversesMemberAndProductEffects(t *testing.T) {
 	inventorySvc := &fakeInventoryEffects{}
 	svc := NewService(repo, WithMemberEffects(memberSvc), WithInventoryEffects(inventorySvc))
 
-	err := svc.Refund(1, 9, "顾客要求退款")
+	err := svc.Refund(1, 1, 9, "顾客要求退款")
 	if err != nil {
 		t.Fatalf("Refund error = %v", err)
 	}
@@ -286,10 +286,10 @@ func TestRefundSettlementReversesMemberAndProductEffects(t *testing.T) {
 
 func TestVoidSettlement(t *testing.T) {
 	repo := newMockRepo()
-	repo.settlements[1] = &Settlement{ID: 1, Status: StatusUnpaid, TotalAmount: 26800}
+	repo.settlements[1] = &Settlement{ID: 1, StoreID: 1, Status: StatusUnpaid, TotalAmount: 26800}
 	svc := NewService(repo)
 
-	err := svc.Void(1)
+	err := svc.Void(1, 1)
 	if err != nil {
 		t.Fatalf("Void() error: %v", err)
 	}
@@ -300,10 +300,10 @@ func TestVoidSettlement(t *testing.T) {
 
 func TestVoidPaidSettlement(t *testing.T) {
 	repo := newMockRepo()
-	repo.settlements[1] = &Settlement{ID: 1, Status: StatusPaid, TotalAmount: 26800}
+	repo.settlements[1] = &Settlement{ID: 1, StoreID: 1, Status: StatusPaid, TotalAmount: 26800}
 	svc := NewService(repo)
 
-	err := svc.Void(1)
+	err := svc.Void(1, 1)
 	if err == nil {
 		t.Fatal("expected error for voiding paid settlement")
 	}
@@ -311,11 +311,37 @@ func TestVoidPaidSettlement(t *testing.T) {
 
 func TestPaymentNotEnabled(t *testing.T) {
 	repo := newMockRepo()
-	repo.settlements[1] = &Settlement{ID: 1, Status: StatusUnpaid, TotalAmount: 26800}
+	repo.settlements[1] = &Settlement{ID: 1, StoreID: 1, Status: StatusUnpaid, TotalAmount: 26800}
 	svc := NewService(repo)
 
-	err := svc.Pay(1, 26800, "wechat", 3)
+	err := svc.Pay(1, 1, 26800, "wechat", 3)
 	if err == nil {
 		t.Fatal("expected payment not enabled for wechat")
+	}
+}
+
+func TestSettlementOpsRejectOtherStore(t *testing.T) {
+	cases := map[string]func(*Service) error{
+		"pay":    func(s *Service) error { return s.Pay(1, 2, 26800, "cash", 3) },
+		"refund": func(s *Service) error { return s.Refund(1, 2, 3, "跨店退款") },
+		"void":   func(s *Service) error { return s.Void(1, 2) },
+	}
+	for name, op := range cases {
+		t.Run(name, func(t *testing.T) {
+			repo := newMockRepo()
+			status := StatusUnpaid
+			if name == "refund" {
+				status = StatusPaid
+			}
+			repo.settlements[1] = &Settlement{ID: 1, StoreID: 1, Status: status, TotalAmount: 26800, PaidAmount: 26800}
+			svc := NewService(repo)
+
+			if err := op(svc); err == nil {
+				t.Fatal("expected not-found error for a settlement of another store")
+			}
+			if repo.settlements[1].Status != status {
+				t.Fatalf("status changed to %s", repo.settlements[1].Status)
+			}
+		})
 	}
 }

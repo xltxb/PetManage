@@ -1,6 +1,7 @@
 package wx
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -50,7 +51,7 @@ func (h *Handler) ServiceOfferings(c *gin.Context) {
 }
 
 func (h *Handler) CreateAppointment(c *gin.Context) {
-	customerID, err := customerIDFromHeader(c)
+	customerID, err := h.customerIDFromHeader(c)
 	if err != nil {
 		response.Error(c, apperr.Unauthorized("无效的小程序登录态"))
 		return
@@ -71,7 +72,8 @@ func (h *Handler) CreateAppointment(c *gin.Context) {
 }
 
 func (h *Handler) CancelAppointment(c *gin.Context) {
-	if _, err := customerIDFromHeader(c); err != nil {
+	customerID, err := h.customerIDFromHeader(c)
+	if err != nil {
 		response.Error(c, apperr.Unauthorized("无效的小程序登录态"))
 		return
 	}
@@ -86,16 +88,19 @@ func (h *Handler) CancelAppointment(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.CancelAppointment(storeID, appointmentID, time.Now().UTC()); err != nil {
+	if err := h.svc.CancelAppointment(customerID, storeID, appointmentID, time.Now().UTC()); err != nil {
 		writeError(c, err)
 		return
 	}
 	response.Success(c, nil)
 }
 
-func customerIDFromHeader(c *gin.Context) (int64, error) {
-	raw := strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer mock-wx-")
-	return strconv.ParseInt(raw, 10, 64)
+func (h *Handler) customerIDFromHeader(c *gin.Context) (int64, error) {
+	parts := strings.SplitN(c.GetHeader("Authorization"), " ", 2)
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "bearer") || parts[1] == "" {
+		return 0, errors.New("missing customer token")
+	}
+	return h.svc.ParseCustomerToken(parts[1])
 }
 
 func writeError(c *gin.Context, err error) {

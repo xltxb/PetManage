@@ -37,6 +37,9 @@ func NewService(repo Repository, opts ...Option) *Service {
 
 // Recharge adds stored value to a customer's wallet.
 func (s *Service) Recharge(customerID, amount, storeID, operatorID int64, remark string) error {
+	if amount <= 0 {
+		return apperr.BadRequest("充值金额必须大于0")
+	}
 	c, err := s.repo.FindCustomerByID(customerID)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
@@ -67,6 +70,10 @@ func (s *Service) Recharge(customerID, amount, storeID, operatorID int64, remark
 
 // WalletConsume deducts from the wallet balance.
 func (s *Service) WalletConsume(customerID, amount, storeID, operatorID int64, remark string) error {
+	if amount < 0 {
+		// A negative consume would credit the wallet.
+		return apperr.BadRequest("消费金额不能为负数")
+	}
 	c, err := s.repo.FindCustomerByID(customerID)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {

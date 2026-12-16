@@ -4,6 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"pawprint/backend/internal/pkg/apperr"
+	"pawprint/backend/internal/pkg/authctx"
 	"pawprint/backend/internal/pkg/response"
 )
 
@@ -23,7 +24,7 @@ func (h *Handler) SaleOut(c *gin.Context) {
 		Quantity   int    `json:"quantity" binding:"required"`
 		RefType    string `json:"ref_type"`
 		RefID      int64  `json:"ref_id"`
-		OperatorID int64  `json:"operator_id"`
+		OperatorID int64  `json:"-"` // set from the JWT, never from the body
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Error(c, apperr.BadRequest("参数校验失败"))
@@ -31,7 +32,7 @@ func (h *Handler) SaleOut(c *gin.Context) {
 	}
 	storeID, _ := c.Get("current_store_id")
 
-	if err := h.svc.SaleOut(storeID.(int64), req.ProductID, req.Quantity, req.OperatorID, req.RefType, req.RefID); err != nil {
+	if err := h.svc.SaleOut(storeID.(int64), req.ProductID, req.Quantity, authctx.UserID(c), req.RefType, req.RefID); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -45,7 +46,7 @@ func (h *Handler) PurchaseIn(c *gin.Context) {
 		Quantity   int    `json:"quantity" binding:"required"`
 		RefType    string `json:"ref_type"`
 		RefID      int64  `json:"ref_id"`
-		OperatorID int64  `json:"operator_id"`
+		OperatorID int64  `json:"-"` // set from the JWT, never from the body
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Error(c, apperr.BadRequest("参数校验失败"))
@@ -53,7 +54,7 @@ func (h *Handler) PurchaseIn(c *gin.Context) {
 	}
 	storeID, _ := c.Get("current_store_id")
 
-	if err := h.svc.PurchaseIn(storeID.(int64), req.ProductID, req.Quantity, req.OperatorID, req.RefType, req.RefID); err != nil {
+	if err := h.svc.PurchaseIn(storeID.(int64), req.ProductID, req.Quantity, authctx.UserID(c), req.RefType, req.RefID); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -65,7 +66,7 @@ func (h *Handler) Adjust(c *gin.Context) {
 	var req struct {
 		ProductID  int64  `json:"product_id" binding:"required"`
 		Delta      int    `json:"delta" binding:"required"`
-		OperatorID int64  `json:"operator_id"`
+		OperatorID int64  `json:"-"` // set from the JWT, never from the body
 		Remark     string `json:"remark" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -74,7 +75,7 @@ func (h *Handler) Adjust(c *gin.Context) {
 	}
 	storeID, _ := c.Get("current_store_id")
 
-	if err := h.svc.Adjust(storeID.(int64), req.ProductID, req.Delta, req.OperatorID, req.Remark); err != nil {
+	if err := h.svc.Adjust(storeID.(int64), req.ProductID, req.Delta, authctx.UserID(c), req.Remark); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
