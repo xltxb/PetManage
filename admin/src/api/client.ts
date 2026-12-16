@@ -15,7 +15,7 @@ type RetriableConfig = InternalAxiosRequestConfig & { _retried?: boolean }
 
 // Request interceptor — inject JWT + store ID
 client.interceptors.request.use((config) => {
-  const auth = useAuthStore()
+  const auth = useAuthStore.getState()
   if (auth.accessToken) {
     config.headers.Authorization = `Bearer ${auth.accessToken}`
   }
@@ -33,7 +33,7 @@ client.interceptors.response.use(
     const url = config?.url || ''
     const skipRefresh = !config || config._retried || NO_REFRESH_PATHS.some((p) => url.endsWith(p))
     if (error.response?.status === 401 && !skipRefresh) {
-      const auth = useAuthStore()
+      const auth = useAuthStore.getState()
       config._retried = true
       if (await auth.tryRefresh()) {
         // The request interceptor sets the new token and store headers.

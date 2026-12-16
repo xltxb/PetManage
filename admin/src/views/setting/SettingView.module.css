@@ -1,0 +1,127 @@
+.settingsGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.settingSection {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settingSection h4 {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.fieldGrid {
+  display: grid;
+  gap: 12px;
+}
+
+.fieldGrid.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.fieldGrid.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.field {
+  width: 100%;
+  border: 1px solid rgba(35, 30, 24, 0.12);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: white;
+  font-size: 14px;
+  color: var(--color-ink);
+}
+
+.label {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: rgba(35, 30, 24, 0.7);
+}
+
+.toggleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-bottom: 1px solid rgba(35, 30, 24, 0.06);
+  padding-bottom: 12px;
+}
+
+.toggleRow.compact {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.toggleRow span {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.toggleRow strong {
+  font-size: 14px;
+}
+
+.toggleRow small,
+.muted {
+  color: rgba(35, 30, 24, 0.58);
+  font-size: 12px;
+}
+
+.toggleRow input[type='checkbox'] {
+  width: 42px;
+  height: 22px;
+  flex: 0 0 auto;
+  accent-color: var(--color-coral);
+}
+
+.saveBar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.primaryBtn,
+.softBtn {
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.primaryBtn {
+  min-width: 160px;
+  color: white;
+  background: var(--color-coral);
+}
+
+.softBtn {
+  background: var(--color-surface);
+}
+
+.root button:disabled {
+  opacity: 0.6;
+}
+
+@media (max-width: 1100px) {
+  .settingsGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .fieldGrid.two,
+  .fieldGrid.three {
+    grid-template-columns: 1fr;
+  }
+}

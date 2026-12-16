@@ -1,0 +1,113 @@
+.field {
+  width: 100%;
+  border: 1px solid rgba(35, 30, 24, 0.12);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: white;
+  font-size: 14px;
+  color: var(--color-ink);
+}
+
+.dateField {
+  width: 150px;
+}
+
+.filters {
+  display: flex;
+  gap: 8px;
+  align-items: end;
+}
+
+.label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: rgba(35, 30, 24, 0.7);
+}
+
+.metricCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.metricCard span,
+.muted {
+  font-size: 14px;
+  opacity: 0.55;
+}
+
+.metricCard strong {
+  color: var(--color-ink);
+  font-size: 22px;
+}
+
+.barRow,
+.shareRow {
+  display: grid;
+  grid-template-columns: 82px 1fr 92px;
+  gap: 10px;
+  align-items: center;
+  padding: 9px 0;
+  font-size: 13px;
+}
+
+.barRow.compact {
+  grid-template-columns: 74px 1fr 44px;
+}
+
+.barTrack {
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(35, 30, 24, 0.08);
+}
+
+.barTrack.thin {
+  grid-column: 1 / -1;
+  height: 8px;
+}
+
+.barTrack i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-pine);
+}
+
+.shareRow {
+  display: block;
+}
+
+.shareRow small {
+  display: block;
+  margin-top: 5px;
+  opacity: 0.58;
+}
+
+.primaryBtn,
+.softBtn {
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.softBtn {
+  background: var(--color-surface);
+}
+
+.root button:disabled {
+  opacity: 0.6;
+}
+
+@media (max-width: 1040px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+
+  .filters {
+    flex-wrap: wrap;
+  }
+}

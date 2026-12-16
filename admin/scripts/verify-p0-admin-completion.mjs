@@ -29,84 +29,84 @@ function assertNotIncludes(file, text, reason) {
 }
 
 assertIncludes(
-  'src/views/boarding/BoardingList.vue',
+  'src/views/boarding/BoardingList.tsx',
   'actual_check_in',
   'boarding rows must expose actual check-in time from backend orders',
 )
 assertIncludes(
-  'src/views/boarding/BoardingList.vue',
+  'src/views/boarding/BoardingList.tsx',
   'actual_check_out',
   'boarding rows must expose actual check-out time from backend orders',
 )
 assertIncludes(
-  'src/views/boarding/BoardingList.vue',
+  'src/views/boarding/BoardingList.tsx',
   'settlement_id',
   'boarding rows must expose checkout-generated settlement id',
 )
 assertIncludes(
-  'src/views/boarding/BoardingList.vue',
+  'src/views/boarding/BoardingList.tsx',
   'order.nights',
   'boarding rows must expose calculated nights',
 )
 assertIncludes(
-  'src/views/boarding/BoardingList.vue',
+  'src/views/boarding/BoardingList.tsx',
   'order.total_amount',
   'boarding rows must expose checkout total amount',
 )
 
 assertIncludes(
-  'src/views/pet/PetList.vue',
+  'src/views/pet/PetList.tsx',
   'form.chip_no',
   'pet creation must allow chip number entry',
 )
 assertMatches(
-  'src/views/pet/PetList.vue',
+  'src/views/pet/PetList.tsx',
   /chip_no:\s*form\.chip_no/,
   'pet creation payload must submit chip_no',
 )
 
 assertIncludes(
-  'src/views/setting/SettingView.vue',
+  'src/views/setting/SettingView.tsx',
   'form.businessOpen',
   'settings page must expose business hours as form fields instead of raw JSON',
 )
 assertMatches(
-  'src/views/setting/SettingView.vue',
-  /v-model="form\.businessOpen"[\s\S]*type="time"/,
+  'src/views/setting/SettingView.tsx',
+  /value=\{form\.businessOpen\}[\s\S]*type="time"/,
   'settings page must use a time input for opening time',
 )
 assertIncludes(
-  'src/views/setting/SettingView.vue',
+  'src/views/setting/SettingView.tsx',
   'form.smsEnabled',
   'settings page must expose feature flags as page controls',
 )
 assertIncludes(
-  'src/views/setting/SettingView.vue',
+  'src/views/setting/SettingView.tsx',
   'form.checkoutRound',
   'settings page must expose boarding checkout rule as page controls',
 )
 assertIncludes(
-  'src/views/setting/SettingView.vue',
+  'src/views/setting/SettingView.tsx',
   'saveAllSettings',
   'settings page must save structured form values through the settings API',
 )
 assertIncludes(
-  'src/views/setting/SettingView.vue',
+  'src/views/setting/SettingView.tsx',
   'validateForm',
   'settings page must validate structured controls before saving',
 )
 assertIncludes(
-  'src/views/setting/SettingView.vue',
+  'src/views/setting/SettingView.tsx',
   'await load(false)',
   'settings page must preserve the save success message after refreshing settings',
 )
 assertNotIncludes(
-  'src/views/setting/SettingView.vue',
+  'src/views/setting/SettingView.tsx',
   '配置值 JSON',
   'settings page must not ask operators to edit JSON directly',
 )
 assertNotIncludes(
-  'src/views/setting/SettingView.vue',
+  'src/views/setting/SettingView.tsx',
   '<textarea',
   'settings page must not expose a raw JSON textarea',
 )
