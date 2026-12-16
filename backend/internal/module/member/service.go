@@ -1,6 +1,7 @@
 package member
 
 import (
+	"errors"
 	"math"
 
 	"gorm.io/gorm"
@@ -40,32 +41,10 @@ func (s *Service) Recharge(customerID, amount, storeID, operatorID int64, remark
 	if amount <= 0 {
 		return apperr.BadRequest("充值金额必须大于0")
 	}
-	c, err := s.repo.FindCustomerByID(customerID)
-	if err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return apperr.NotFound("会员不存在")
-		}
-		return apperr.Internal(err)
-	}
-
-	newBalance := c.WalletBalance + amount
-	c.WalletBalance = newBalance
-
-	if err := s.repo.UpdateCustomer(c); err != nil {
-		return apperr.Internal(err)
-	}
-
-	var opID *int64
-	if operatorID > 0 {
-		opID = &operatorID
-	}
-
-	tx := &WalletTransaction{
-		CustomerID: customerID, StoreID: storeID, Type: TxRecharge,
-		Amount: amount, BalanceAfter: newBalance,
-		OperatorID: opID, Remark: remark,
-	}
-	return s.repo.CreateWalletTx(tx)
+	return s.changeWallet(walletChange{
+		customerID: customerID, delta: amount, storeID: storeID, operatorID: operatorID,
+		txType: TxRecharge, remark: remark,
+	})
 }
 
 // WalletConsume deducts from the wallet balance.
@@ -74,125 +53,156 @@ func (s *Service) WalletConsume(customerID, amount, storeID, operatorID int64, r
 		// A negative consume would credit the wallet.
 		return apperr.BadRequest("消费金额不能为负数")
 	}
-	c, err := s.repo.FindCustomerByID(customerID)
-	if err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return apperr.NotFound("会员不存在")
-		}
-		return apperr.Internal(err)
-	}
+	return s.changeWallet(walletChange{
+		customerID: customerID, delta: -amount, storeID: storeID, operatorID: operatorID,
+		txType: TxConsume, remark: remark,
+	})
+}
 
-	if c.WalletBalance < amount {
-		return apperr.New(errcode.InsufficientWallet, "储值余额不足")
+// WalletRefund returns a refunded wallet payment to the customer's wallet.
+func (s *Service) WalletRefund(customerID, amount, storeID, operatorID, settlementID int64, remark string) error {
+	if amount <= 0 {
+		return apperr.BadRequest("退款金额必须大于0")
 	}
-
-	newBalance := c.WalletBalance - amount
-	c.WalletBalance = newBalance
-
-	if err := s.repo.UpdateCustomer(c); err != nil {
-		return apperr.Internal(err)
-	}
-
-	var opID *int64
-	if operatorID > 0 {
-		opID = &operatorID
-	}
-
-	tx := &WalletTransaction{
-		CustomerID: customerID, StoreID: storeID, Type: TxConsume,
-		Amount: -amount, BalanceAfter: newBalance,
-		OperatorID: opID, Remark: remark,
-	}
-	return s.repo.CreateWalletTx(tx)
+	return s.changeWallet(walletChange{
+		customerID: customerID, delta: amount, storeID: storeID, operatorID: operatorID,
+		txType: TxRefund, refType: "settlement", refID: settlementID, remark: remark,
+	})
 }
 
 // WalletAdjust manually adjusts wallet balance (requires reason).
+// The balance may not go below zero.
 func (s *Service) WalletAdjust(customerID, amount, storeID, operatorID int64, remark string) error {
 	if remark == "" {
 		return apperr.BadRequest("人工调整必须填写原因")
 	}
+	return s.changeWallet(walletChange{
+		customerID: customerID, delta: amount, storeID: storeID, operatorID: operatorID,
+		txType: TxAdjust, remark: remark,
+	})
+}
 
-	c, err := s.repo.FindCustomerByID(customerID)
-	if err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return apperr.NotFound("会员不存在")
+type walletChange struct {
+	customerID, delta, storeID, operatorID int64
+	txType, refType, remark                string
+	refID                                  int64
+}
+
+// changeWallet locks the customer row, applies the change and writes the
+// ledger entry in one transaction, so concurrent changes cannot be lost.
+func (s *Service) changeWallet(ch walletChange) error {
+	return asAppErr(s.repo.WithTx(func(r Repository) error {
+		c, err := lockCustomer(r, ch.customerID)
+		if err != nil {
+			return err
 		}
-		return apperr.Internal(err)
-	}
+		newBalance := c.WalletBalance + ch.delta
+		if newBalance < 0 {
+			return apperr.New(errcode.InsufficientWallet, "储值余额不足")
+		}
+		c.WalletBalance = newBalance
+		if err := r.UpdateCustomer(c); err != nil {
+			return apperr.Internal(err)
+		}
+		if err := r.CreateWalletTx(&WalletTransaction{
+			CustomerID: ch.customerID, StoreID: ch.storeID, Type: ch.txType,
+			Amount: ch.delta, BalanceAfter: newBalance,
+			RefType: ch.refType, RefID: ch.refID,
+			OperatorID: optionalID(ch.operatorID), Remark: ch.remark,
+		}); err != nil {
+			return apperr.Internal(err)
+		}
+		return nil
+	}))
+}
 
-	newBalance := c.WalletBalance + amount
-	c.WalletBalance = newBalance
-
-	if err := s.repo.UpdateCustomer(c); err != nil {
-		return apperr.Internal(err)
+func lockCustomer(r Repository, customerID int64) (*Customer, error) {
+	c, err := r.FindCustomerForUpdate(customerID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, apperr.NotFound("会员不存在")
+		}
+		return nil, apperr.Internal(err)
 	}
+	return c, nil
+}
 
-	var opID *int64
-	if operatorID > 0 {
-		opID = &operatorID
+func optionalID(id int64) *int64 {
+	if id <= 0 {
+		return nil
 	}
+	return &id
+}
 
-	tx := &WalletTransaction{
-		CustomerID: customerID, StoreID: storeID, Type: TxAdjust,
-		Amount: amount, BalanceAfter: newBalance,
-		OperatorID: opID, Remark: remark,
+func asAppErr(err error) error {
+	if err == nil {
+		return nil
 	}
-	return s.repo.CreateWalletTx(tx)
+	var ae *apperr.AppError
+	if errors.As(err, &ae) {
+		return ae
+	}
+	return apperr.Internal(err)
 }
 
 // EarnPoints calculates and awards points for a successful payment.
 // amountPaid is in cents (分). Returns points earned.
 // Rule: points = floor(amountPaid/100 * tier.points_rate). Recharge doesn't earn points.
 func (s *Service) EarnPoints(customerID, amountPaid, storeID, operatorID int64, refType string, refID int64) (int64, error) {
-	c, err := s.repo.FindCustomerByID(customerID)
-	if err != nil {
-		return 0, nil // silently skip for non-existent members
-	}
+	var earned int64
+	err := s.repo.WithTx(func(r Repository) error {
+		c, err := r.FindCustomerForUpdate(customerID)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil // silently skip for non-existent members
+			}
+			return apperr.Internal(err)
+		}
 
-	tiers, err := s.repo.GetTiers()
-	if err != nil {
-		return 0, apperr.Internal(err)
-	}
+		tiers, err := r.GetTiers()
+		if err != nil {
+			return apperr.Internal(err)
+		}
+		pts, err := s.pointsForAmount(storeID, amountPaid, tierFor(tiers, c.TierID, true))
+		if err != nil {
+			return err
+		}
+		if pts <= 0 {
+			return nil
+		}
 
-	var tier *MembershipTier
+		c.PointsBalance += pts
+		if err := r.UpdateCustomer(c); err != nil {
+			return apperr.Internal(err)
+		}
+		if err := r.CreatePointsTx(&PointsTransaction{
+			CustomerID: customerID, StoreID: storeID, Type: TxEarn,
+			Amount: pts, BalanceAfter: c.PointsBalance,
+			RefType: refType, RefID: refID, OperatorID: optionalID(operatorID),
+		}); err != nil {
+			return apperr.Internal(err)
+		}
+		earned = pts
+		return nil
+	})
+	if err != nil {
+		return 0, asAppErr(err)
+	}
+	return earned, nil
+}
+
+// tierFor returns the customer's tier; with fallbackFirst it falls back to
+// the first tier when the customer's tier is unknown.
+func tierFor(tiers []MembershipTier, tierID int64, fallbackFirst bool) *MembershipTier {
 	for i := range tiers {
-		if tiers[i].ID == c.TierID {
-			tier = &tiers[i]
-			break
+		if tiers[i].ID == tierID {
+			return &tiers[i]
 		}
 	}
-	if tier == nil {
-		tier = &tiers[0] // default to first tier
+	if fallbackFirst && len(tiers) > 0 {
+		return &tiers[0]
 	}
-
-	pts, err := s.pointsForAmount(storeID, amountPaid, tier)
-	if err != nil {
-		return 0, err
-	}
-
-	if pts <= 0 {
-		return 0, nil
-	}
-
-	newBalance := c.PointsBalance + pts
-	c.PointsBalance = newBalance
-	_ = s.repo.UpdateCustomer(c)
-
-	var opID *int64
-	if operatorID > 0 {
-		opID = &operatorID
-	}
-
-	ptx := &PointsTransaction{
-		CustomerID: customerID, StoreID: storeID, Type: TxEarn,
-		Amount: pts, BalanceAfter: newBalance,
-		RefType: refType, RefID: refID, OperatorID: opID,
-	}
-	if err := s.repo.CreatePointsTx(ptx); err != nil {
-		return 0, apperr.Internal(err)
-	}
-
-	return pts, nil
+	return nil
 }
 
 func (s *Service) pointsForAmount(storeID int64, amountPaid int64, tier *MembershipTier) (int64, error) {
@@ -247,110 +257,109 @@ func numericSetting(value interface{}) (float64, bool) {
 // CheckTierUpgrade checks if total_spend qualifies for a higher tier.
 // Returns (upgraded bool, new tier code string).
 func (s *Service) CheckTierUpgrade(customerID int64, totalSpend int64) (bool, string) {
-	c, err := s.repo.FindCustomerByID(customerID)
-	if err != nil {
-		return false, ""
-	}
+	var upgraded bool
+	var code string
+	_ = s.repo.WithTx(func(r Repository) error {
+		c, err := r.FindCustomerForUpdate(customerID)
+		if err != nil {
+			return err
+		}
+		c.TotalSpend = totalSpend
+		upgraded, code, err = upgradeTier(r, c)
+		return err
+	})
+	return upgraded, code
+}
 
-	tiers, err := s.repo.GetTiers()
+// upgradeTier moves c to the highest tier its TotalSpend qualifies for and
+// saves it. Tiers are never downgraded (member.allow_downgrade=false).
+func upgradeTier(r Repository, c *Customer) (bool, string, error) {
+	tiers, err := r.GetTiers()
 	if err != nil {
-		return false, ""
+		return false, "", err
 	}
-
-	// Find the highest tier the customer qualifies for
 	var bestTier *MembershipTier
 	for i := range tiers {
-		if totalSpend >= tiers[i].MinTotalSpend {
+		if c.TotalSpend >= tiers[i].MinTotalSpend {
 			bestTier = &tiers[i]
 		}
 	}
-
-	if bestTier == nil {
-		return false, ""
+	if bestTier == nil || bestTier.ID <= c.TierID {
+		return false, "", nil
 	}
-
-	// Only upgrade (no downgrade per member.allow_downgrade=false)
-	if bestTier.ID > c.TierID {
-		c.TierID = bestTier.ID
-		c.TotalSpend = totalSpend
-		_ = s.repo.UpdateCustomer(c)
-		return true, bestTier.Code
+	c.TierID = bestTier.ID
+	if err := r.UpdateCustomer(c); err != nil {
+		return false, "", err
 	}
-
-	return false, ""
+	return true, bestTier.Code, nil
 }
 
 // ApplyPaidSpend increases total spend after a paid settlement and upgrades tier when eligible.
 func (s *Service) ApplyPaidSpend(customerID, amountPaid, storeID, operatorID int64, refType string, refID int64) error {
-	c, err := s.repo.FindCustomerByID(customerID)
-	if err != nil {
+	return asAppErr(s.repo.WithTx(func(r Repository) error {
+		c, err := r.FindCustomerForUpdate(customerID)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return apperr.Internal(err)
+		}
+		c.TotalSpend += amountPaid
+		if err := r.UpdateCustomer(c); err != nil {
+			return apperr.Internal(err)
+		}
+		if _, _, err := upgradeTier(r, c); err != nil {
+			return apperr.Internal(err)
+		}
 		return nil
-	}
-	c.TotalSpend += amountPaid
-	if err := s.repo.UpdateCustomer(c); err != nil {
-		return apperr.Internal(err)
-	}
-	s.CheckTierUpgrade(customerID, c.TotalSpend)
-	return nil
+	}))
 }
 
 // ReverseSettlement reverses coarse member totals for a refunded settlement.
 func (s *Service) ReverseSettlement(customerID, amountPaid, storeID, operatorID int64, refID int64) error {
-	c, err := s.repo.FindCustomerByID(customerID)
-	if err != nil {
-		return nil
-	}
-	if c.TotalSpend >= amountPaid {
-		c.TotalSpend -= amountPaid
-	}
-
-	tiers, err := s.repo.GetTiers()
-	if err != nil {
-		return apperr.Internal(err)
-	}
-
-	var tier *MembershipTier
-	for i := range tiers {
-		if tiers[i].ID == c.TierID {
-			tier = &tiers[i]
-			break
+	return asAppErr(s.repo.WithTx(func(r Repository) error {
+		c, err := r.FindCustomerForUpdate(customerID)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return apperr.Internal(err)
 		}
-	}
+		if c.TotalSpend >= amountPaid {
+			c.TotalSpend -= amountPaid
+		}
 
-	pointsToReverse, err := s.pointsForAmount(storeID, amountPaid, tier)
-	if err != nil {
-		return err
-	}
-	if pointsToReverse > c.PointsBalance {
-		pointsToReverse = c.PointsBalance
-	}
-	if pointsToReverse > 0 {
-		c.PointsBalance -= pointsToReverse
-	}
+		tiers, err := r.GetTiers()
+		if err != nil {
+			return apperr.Internal(err)
+		}
+		pointsToReverse, err := s.pointsForAmount(storeID, amountPaid, tierFor(tiers, c.TierID, false))
+		if err != nil {
+			return err
+		}
+		if pointsToReverse > c.PointsBalance {
+			pointsToReverse = c.PointsBalance
+		}
+		if pointsToReverse > 0 {
+			c.PointsBalance -= pointsToReverse
+		}
 
-	if err := s.repo.UpdateCustomer(c); err != nil {
-		return apperr.Internal(err)
-	}
-
-	if pointsToReverse <= 0 {
+		if err := r.UpdateCustomer(c); err != nil {
+			return apperr.Internal(err)
+		}
+		if pointsToReverse <= 0 {
+			return nil
+		}
+		if err := r.CreatePointsTx(&PointsTransaction{
+			CustomerID: customerID, StoreID: storeID, Type: TxAdjust,
+			Amount: -pointsToReverse, BalanceAfter: c.PointsBalance,
+			RefType: "settlement", RefID: refID, OperatorID: optionalID(operatorID),
+			Remark: "退款扣回积分",
+		}); err != nil {
+			return apperr.Internal(err)
+		}
 		return nil
-	}
-
-	var opID *int64
-	if operatorID > 0 {
-		opID = &operatorID
-	}
-
-	ptx := &PointsTransaction{
-		CustomerID: customerID, StoreID: storeID, Type: TxAdjust,
-		Amount: -pointsToReverse, BalanceAfter: c.PointsBalance,
-		RefType: "settlement", RefID: refID, OperatorID: opID,
-		Remark: "退款扣回积分",
-	}
-	if err := s.repo.CreatePointsTx(ptx); err != nil {
-		return apperr.Internal(err)
-	}
-	return nil
+	}))
 }
 
 // GetCustomer returns a customer by ID.

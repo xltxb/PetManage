@@ -36,7 +36,11 @@ func (m *mockRepo) FindCustomerByID(id int64) (*Customer, error) {
 	}
 	return c, m.findErr
 }
-func (m *mockRepo) UpdateCustomer(c *Customer) error { m.customers[c.ID] = c; return nil }
+func (m *mockRepo) FindCustomerForUpdate(id int64) (*Customer, error) {
+	return m.FindCustomerByID(id)
+}
+func (m *mockRepo) WithTx(fn func(Repository) error) error { return fn(m) }
+func (m *mockRepo) UpdateCustomer(c *Customer) error       { m.customers[c.ID] = c; return nil }
 func (m *mockRepo) CreateWalletTx(tx *WalletTransaction) error {
 	m.txLogs = append(m.txLogs, *tx)
 	return nil
@@ -269,5 +273,49 @@ func TestWalletConsumeRejectsNegativeAmount(t *testing.T) {
 	}
 	if repo.customers[1].WalletBalance != 20000 {
 		t.Fatalf("balance = %d, want 20000", repo.customers[1].WalletBalance)
+	}
+}
+
+func TestWalletRefundCreditsWalletWithLedgerEntry(t *testing.T) {
+	repo := newMockRepo()
+	repo.customers[1] = &Customer{ID: 1, WalletBalance: 5000, TierID: 2}
+	svc := NewService(repo)
+
+	if err := svc.WalletRefund(1, 20000, 1, 9, 100, "退款"); err != nil {
+		t.Fatalf("WalletRefund error = %v", err)
+	}
+	if got := repo.customers[1].WalletBalance; got != 25000 {
+		t.Fatalf("balance = %d, want 25000", got)
+	}
+	if len(repo.txLogs) != 1 {
+		t.Fatalf("wallet txs = %d, want 1", len(repo.txLogs))
+	}
+	tx := repo.txLogs[0]
+	if tx.Type != TxRefund || tx.Amount != 20000 || tx.BalanceAfter != 25000 || tx.RefType != "settlement" || tx.RefID != 100 {
+		t.Fatalf("wallet tx = %#v", tx)
+	}
+}
+
+func TestWalletAdjustCannotGoNegative(t *testing.T) {
+	repo := newMockRepo()
+	repo.customers[1] = &Customer{ID: 1, WalletBalance: 5000, TierID: 2}
+	svc := NewService(repo)
+
+	if err := svc.WalletAdjust(1, -6000, 1, 3, "盘点"); err == nil {
+		t.Fatal("adjust below zero should fail")
+	}
+	if repo.customers[1].WalletBalance != 5000 || len(repo.txLogs) != 0 {
+		t.Fatalf("balance = %d, txs = %d", repo.customers[1].WalletBalance, len(repo.txLogs))
+	}
+}
+
+func TestEarnPointsWithNoTiersDoesNotPanic(t *testing.T) {
+	repo := newMockRepo()
+	repo.tiers = nil
+	repo.customers[1] = &Customer{ID: 1, TierID: 2}
+	svc := NewService(repo)
+
+	if _, err := svc.EarnPoints(1, 20000, 1, 3, "settlement", 100); err != nil {
+		t.Fatalf("EarnPoints error = %v", err)
 	}
 }
