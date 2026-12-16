@@ -62,8 +62,13 @@ const pageTitle = computed(() => {
   return item?.label || '爪迹'
 })
 
-function switchStore() {
-  auth.switchStore(selectedStore.value)
-  window.location.reload()
+async function switchStore() {
+  try {
+    await auth.switchStore(selectedStore.value)
+    window.location.reload()
+  } catch {
+    selectedStore.value = auth.currentStoreId
+    alert('切换门店失败，请确认您有该门店的权限')
+  }
 }
 </script>

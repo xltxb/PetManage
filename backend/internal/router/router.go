@@ -48,7 +48,7 @@ func Setup(db *gorm.DB, cfg *config.Config) *gin.Engine {
 	authRepo := auth.NewRepository(db)
 	authSvc := auth.NewService(authRepo, cfg.JWT.AccessSecret, cfg.JWT.RefreshSecret)
 	authHandler := auth.NewHandler(authSvc)
-	auth.RegisterRoutes(v1, authHandler, loginLimit)
+	auth.RegisterRoutes(v1, authHandler, loginLimit, middleware.AuthRequired(authSvc))
 
 	// Protected routes (require JWT + store scope)
 	protected := v1.Group("")
