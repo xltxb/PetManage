@@ -1,0 +1,166 @@
+.field {
+  width: 100%;
+  border: 1px solid rgba(35, 30, 24, 0.12);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: white;
+  font-size: 14px;
+  color: var(--color-ink);
+}
+
+.compact {
+  width: 110px;
+}
+
+.idField {
+  width: 82px;
+}
+
+.lookup {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.label,
+.check {
+  display: flex;
+  gap: 6px;
+  font-size: 12px;
+  color: rgba(35, 30, 24, 0.7);
+}
+
+.label {
+  flex-direction: column;
+}
+
+.check {
+  align-items: center;
+}
+
+.formGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.muted {
+  font-size: 14px;
+  opacity: 0.55;
+}
+
+.small {
+  font-size: 12px;
+}
+
+.petRow {
+  display: flex;
+  width: 100%;
+  gap: 10px;
+  align-items: center;
+  padding: 11px 0;
+  text-align: left;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+}
+
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  color: white;
+  background: var(--color-pine);
+  font-weight: 700;
+}
+
+.avatar.large {
+  width: 48px;
+  height: 48px;
+  font-size: 18px;
+}
+
+.petInfo {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.petInfo small,
+.recordRow small {
+  opacity: 0.6;
+}
+
+.detailHead {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  font-size: 12px;
+}
+
+.metrics span {
+  border-radius: 8px;
+  padding: 8px;
+  background: var(--color-surface);
+}
+
+.sectionTitle {
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.recordRow {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+  font-size: 13px;
+}
+
+.primaryBtn,
+.softBtn {
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.primaryBtn {
+  width: 100%;
+  color: white;
+  background: var(--color-coral);
+}
+
+.softBtn {
+  background: var(--color-surface);
+}
+
+.root button:disabled {
+  opacity: 0.6;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 1160px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+}

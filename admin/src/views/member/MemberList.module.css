@@ -1,0 +1,56 @@
+.field {
+  width: 100%;
+  border: 1px solid rgba(35, 30, 24, 0.12);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: white;
+  font-size: 14px;
+  color: var(--color-ink);
+}
+
+.search {
+  width: 220px;
+}
+
+.rowBtn {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+  text-align: left;
+  font-size: 14px;
+}
+
+.rowBtn.active {
+  color: var(--color-coral);
+}
+
+.muted {
+  opacity: 0.55;
+  font-size: 12px;
+}
+
+.primaryBtn,
+.softBtn {
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.primaryBtn {
+  width: 100%;
+  color: white;
+  background: var(--color-coral);
+}
+
+.primaryBtn:disabled {
+  opacity: 0.6;
+}
+
+.softBtn {
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
