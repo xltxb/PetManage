@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { bookableStarts, formatStoreTime, storeNow, storeTimestamp } from './slots.ts'
+import { bookableStarts } from './slots.ts'
 
 const day = ['09:00-09:30', '09:30-10:00', '10:00-10:30', '11:00-11:30', '11:30-12:00']
 const otherDay = { date: '2000-01-01', time: '00:00' }
@@ -26,21 +26,4 @@ test('past start times are dropped on the current store day only', () => {
 
 test('no free slots means no start times', () => {
   assert.deepEqual(bookableStarts([], 30, '2030-01-07', otherDay), [])
-})
-
-test('storeNow reads the clock in the store time zone', () => {
-  // 2030-01-06 18:30 UTC is 2030-01-07 02:30 in Asia/Shanghai.
-  assert.deepEqual(storeNow(new Date('2030-01-06T18:30:00Z')), { date: '2030-01-07', time: '02:30' })
-})
-
-test('storeTimestamp is store-local time with the store offset', () => {
-  const ts = storeTimestamp('2030-01-07', '10:30')
-  assert.equal(ts, '2030-01-07T10:30:00+08:00')
-  assert.equal(new Date(ts).toISOString(), '2030-01-07T02:30:00.000Z')
-})
-
-test('formatStoreTime shows store-local time whatever the machine time zone', () => {
-  // 01:30 UTC is 09:30 in Asia/Shanghai; 16:30 UTC is 00:30 the next day there.
-  assert.equal(formatStoreTime('2026-12-16T01:30:00Z'), '12/16 09:30')
-  assert.equal(formatStoreTime('2026-12-16T16:30:00Z'), '12/17 00:30')
 })

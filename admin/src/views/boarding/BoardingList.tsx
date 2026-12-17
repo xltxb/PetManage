@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import client from '../../api/client'
-import { dateInput, errorMessage, idem, numberInput, yuan } from '../../lib/http'
+import { errorMessage, idem, numberInput, yuan } from '../../lib/http'
+import { formatStoreDate, formatStoreDateTime, storeDate, storeTimestamp } from '../../lib/storeTime'
 import s from './BoardingList.module.css'
 
 interface BoardingOrder {
@@ -28,17 +29,12 @@ interface CareLog {
   created_at: string
 }
 
-function toAPIDate(date: string, hour: number) {
-  return new Date(`${date}T${String(hour).padStart(2, '0')}:00:00`).toISOString()
-}
+// Planned check-in and check-out are at 09:00 and 18:00 store time.
+const CHECK_IN_TIME = '09:00'
+const CHECK_OUT_TIME = '18:00'
 
-function dateLabel(value: string) {
-  return value ? new Date(value).toLocaleDateString('zh-CN') : '-'
-}
-
-function dateTimeLabel(value?: string) {
-  return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '-'
-}
+const dateLabel = formatStoreDate
+const dateTimeLabel = formatStoreDateTime
 
 function statusLabel(value: string) {
   const map: Record<string, string> = { booked: '已预约', checked_in: '在住', checked_out: '已退房', cancelled: '已取消' }
@@ -61,8 +57,8 @@ function initialForm() {
     room_id: 1 as number | '',
     room_type_code: 'small',
     price_per_night: 8800 as number | '',
-    planned_check_in: dateInput(new Date()),
-    planned_check_out: dateInput(new Date(Date.now() + 24 * 60 * 60 * 1000)),
+    planned_check_in: storeDate(),
+    planned_check_out: storeDate({ days: 1 }),
     remark: '',
   }
 }
@@ -124,8 +120,8 @@ export default function BoardingList() {
           room_id: form.room_id,
           room_type_code: form.room_type_code,
           price_per_night: form.price_per_night,
-          planned_check_in: toAPIDate(form.planned_check_in, 9),
-          planned_check_out: toAPIDate(form.planned_check_out, 18),
+          planned_check_in: storeTimestamp(form.planned_check_in, CHECK_IN_TIME),
+          planned_check_out: storeTimestamp(form.planned_check_out, CHECK_OUT_TIME),
           source: 1,
           remark: form.remark.trim(),
         }, idem('boarding-check-in'))

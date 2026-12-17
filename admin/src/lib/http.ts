@@ -20,8 +20,3 @@ export function idem(action: string) {
 export function numberInput(value: string): number | '' {
   return value === '' ? '' : Number(value)
 }
-
-/** A date (in UTC) as YYYY-MM-DD, the format of date inputs. */
-export function dateInput(date: Date) {
-  return date.toISOString().slice(0, 10)
-}

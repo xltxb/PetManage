@@ -134,7 +134,19 @@ func (s *Service) AddHealthRecord(petID int64, req HealthRecordRequest) error {
 }
 
 // AddWeightRecord records a new weight measurement and updates the pet's latest weight.
-func (s *Service) AddWeightRecord(petID int64, weightG int) error {
+// AddWeightRecord records a weight. recordedAt is the day it was weighed
+// (YYYY-MM-DD, the store's date as the admin sends it); when empty, the
+// server's current date is used.
+func (s *Service) AddWeightRecord(petID int64, weightG int, recordedAt string) error {
+	day := time.Now()
+	if recordedAt != "" {
+		t, err := time.Parse("2006-01-02", recordedAt)
+		if err != nil {
+			return apperr.BadRequest("记录日期格式应为 YYYY-MM-DD")
+		}
+		day = t
+	}
+
 	p, err := s.repo.FindByID(petID)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
@@ -143,7 +155,7 @@ func (s *Service) AddWeightRecord(petID int64, weightG int) error {
 		return apperr.Internal(err)
 	}
 
-	wr := &WeightRecord{PetID: petID, WeightG: weightG, RecordedAt: time.Now()}
+	wr := &WeightRecord{PetID: petID, WeightG: weightG, RecordedAt: day}
 	if err := s.repo.CreateWeightRecord(wr); err != nil {
 		return apperr.Internal(err)
 	}

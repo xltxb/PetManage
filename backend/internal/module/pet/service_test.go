@@ -140,7 +140,7 @@ func TestAddWeightRecord(t *testing.T) {
 	repo.pets[1] = &Pet{ID: 1, Name: "布丁", WeightG: 5000}
 	svc := NewService(repo)
 
-	err := svc.AddWeightRecord(1, 5200)
+	err := svc.AddWeightRecord(1, 5200, "")
 	if err != nil {
 		t.Fatalf("AddWeightRecord() error: %v", err)
 	}
@@ -184,5 +184,32 @@ func TestGetConsumptionHistory(t *testing.T) {
 	}
 	if rows[1].Type != "appointment" || rows[1].SourceID != 10 {
 		t.Fatalf("second row = %#v, want older appointment row", rows[1])
+	}
+}
+
+func TestAddWeightRecordUsesGivenDay(t *testing.T) {
+	repo := newMockRepo()
+	repo.pets[1] = &Pet{ID: 1, Name: "布丁", WeightG: 5000}
+	svc := NewService(repo)
+
+	if err := svc.AddWeightRecord(1, 5300, "2030-01-07"); err != nil {
+		t.Fatalf("AddWeightRecord() error: %v", err)
+	}
+	got := repo.weightRecords[1]
+	if len(got) != 1 || got[0].RecordedAt.Format("2006-01-02") != "2030-01-07" {
+		t.Fatalf("weight records = %+v, want one on 2030-01-07", got)
+	}
+}
+
+func TestAddWeightRecordRejectsBadDay(t *testing.T) {
+	repo := newMockRepo()
+	repo.pets[1] = &Pet{ID: 1, Name: "布丁", WeightG: 5000}
+	svc := NewService(repo)
+
+	if err := svc.AddWeightRecord(1, 5300, "07/01/2030"); err == nil {
+		t.Fatal("expected an error for a malformed date")
+	}
+	if len(repo.weightRecords[1]) != 0 || repo.pets[1].WeightG != 5000 {
+		t.Fatal("nothing should be saved for a malformed date")
 	}
 }

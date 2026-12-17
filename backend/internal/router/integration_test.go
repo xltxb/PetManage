@@ -604,3 +604,40 @@ func TestIntegrationAppointmentListShowsNames(t *testing.T) {
 		t.Fatalf("get: %d %v", code, resp)
 	}
 }
+
+func TestIntegrationPetDatesKeepTheirDay(t *testing.T) {
+	e := newTestEnv(t)
+	customer := e.newCustomer(t, 0)
+	// The admin sends a date-only value as UTC midnight of that day.
+	code, resp := e.do(t, http.MethodPost, "/api/v1/pets", map[string]interface{}{
+		"customer_id": customer, "name": "日期测试", "species": 1, "birthday": "2020-05-01T00:00:00Z",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create pet: %d %v", code, resp)
+	}
+	pet := int64(resp["data"].(map[string]interface{})["id"].(float64))
+	var birthday string
+	e.db.Raw(`SELECT birthday::text FROM pets WHERE id = ?`, pet).Scan(&birthday)
+	if birthday != "2020-05-01" {
+		t.Fatalf("birthday = %s, want 2020-05-01", birthday)
+	}
+
+	code, resp = e.do(t, http.MethodPost, fmt.Sprintf("/api/v1/pets/%d/weights", pet), map[string]interface{}{
+		"weight_g": 5300, "recorded_at": "2030-01-07",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("add weight: %d %v", code, resp)
+	}
+	var recorded string
+	e.db.Raw(`SELECT recorded_at::text FROM pet_weight_records WHERE pet_id = ?`, pet).Scan(&recorded)
+	if recorded != "2030-01-07" {
+		t.Fatalf("recorded_at = %s, want 2030-01-07", recorded)
+	}
+
+	code, _ = e.do(t, http.MethodPost, fmt.Sprintf("/api/v1/pets/%d/weights", pet), map[string]interface{}{
+		"weight_g": 5400, "recorded_at": "07/01/2030",
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("malformed recorded_at: status %d, want 400", code)
+	}
+}

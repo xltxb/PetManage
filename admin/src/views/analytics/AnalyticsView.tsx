@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import client from '../../api/client'
-import { dateInput, errorMessage, yuan } from '../../lib/http'
+import { errorMessage, yuan } from '../../lib/http'
+import { storeDate } from '../../lib/storeTime'
 import s from './AnalyticsView.module.css'
 
 interface RevenueTrendPoint {
@@ -37,11 +38,9 @@ function barWidth(value: number, max: number) {
   return `${Math.max(4, Math.round((value / max) * 100))}%`
 }
 
+// The last year, ending on the store's today.
 function defaultRange() {
-  const now = new Date()
-  const oneYearAgo = new Date()
-  oneYearAgo.setFullYear(now.getFullYear() - 1)
-  return { start: dateInput(oneYearAgo), end: dateInput(now) }
+  return { start: storeDate({ years: -1 }), end: storeDate() }
 }
 
 export default function AnalyticsView() {

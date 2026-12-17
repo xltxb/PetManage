@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import client from '../../api/client'
 import { errorMessage, idem, yuan } from '../../lib/http'
-import { bookableStarts, storeNow, storeTimestamp } from './slots'
+import { storeNow, storeTimestamp } from '../../lib/storeTime'
+import { bookableStarts } from './slots'
 import s from './NewAppointmentDialog.module.css'
 
 interface Customer { id: number; name: string; phone: string }

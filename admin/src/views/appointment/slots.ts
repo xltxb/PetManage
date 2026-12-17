@@ -1,20 +1,9 @@
-// Store time helpers for booking. The backend computes slots in the store's
-// time zone (Asia/Shanghai), so the form works in that zone too, whatever the
-// browser's own time zone is.
+// Start times for booking. The backend computes free slots in the store's
+// time zone, so the store's clock decides which start times have passed.
 
-export const STORE_TZ = 'Asia/Shanghai'
-const STORE_UTC_OFFSET = '+08:00'
+import { storeNow } from '../../lib/storeTime.ts'
+
 const SLOT_MIN = 30
-
-/** The store's current date (YYYY-MM-DD) and time (HH:MM). */
-export function storeNow(now = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: STORE_TZ, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).formatToParts(now)
-  const get = (type: string) => parts.find((p) => p.type === type)?.value || ''
-  return { date: `${get('year')}-${get('month')}-${get('day')}`, time: `${get('hour')}:${get('minute')}` }
-}
 
 function toMinutes(hhmm: string) {
   const [h, m] = hhmm.split(':').map(Number)
@@ -47,16 +36,4 @@ export function bookableStarts(slots: string[], durationMin: number, date: strin
     if (fits) starts.push(toHHMM(start))
   }
   return starts
-}
-
-/** Month/day and time of a timestamp in the store's time zone, e.g. "12/16 09:30". */
-export function formatStoreTime(iso: string) {
-  return new Date(iso).toLocaleString('zh-CN', {
-    timeZone: STORE_TZ, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  })
-}
-
-/** An RFC 3339 timestamp for a store-local date and HH:MM time. */
-export function storeTimestamp(date: string, hhmm: string) {
-  return `${date}T${hhmm}:00${STORE_UTC_OFFSET}`
 }
