@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import client from '../../api/client'
 import { errorMessage, idem, numberInput } from '../../lib/http'
+import { dateOnlyValue, formatDateOnly, storeDate } from '../../lib/storeTime'
 import s from './PetList.module.css'
 
 interface Pet {
@@ -44,9 +45,8 @@ function kg(grams: number) {
   return grams ? `${(grams / 1000).toFixed(1)}kg` : '-'
 }
 
-function dateLabel(value?: string) {
-  return value ? new Date(value).toLocaleDateString('zh-CN') : '-'
-}
+// Pet dates (health records, weights) are calendar days, not instants.
+const dateLabel = formatDateOnly
 
 function speciesLabel(value: number) {
   const map: Record<number, string> = { 1: '犬', 2: '猫', 9: '其他' }
@@ -63,8 +63,10 @@ function healthLabel(value: string) {
   return map[value] || value
 }
 
+// A birthday is a calendar day: send it as that day, not as the browser's
+// local midnight, which is the day before in UTC for any zone east of it.
 function birthdayValue(date: string) {
-  return date ? new Date(`${date}T00:00:00`).toISOString() : null
+  return date ? dateOnlyValue(date) : null
 }
 
 type NumField = number | ''
@@ -93,7 +95,7 @@ export default function PetList() {
   const [healthForm, setHealthForm] = useState({
     type: 'vaccine',
     title: '年度疫苗',
-    performed_at: new Date().toISOString().slice(0, 10),
+    performed_at: storeDate(),
     next_due_at: '',
     detail: '',
   })
@@ -192,7 +194,7 @@ export default function PetList() {
     await runAction(async () => {
       await client.post(`/pets/${petID}/weights`, {
         weight_g: weightG,
-        recorded_at: new Date().toISOString().slice(0, 10),
+        recorded_at: storeDate(),
       }, idem('pet-weight'))
       await loadDetail(petID)
     })

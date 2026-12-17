@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import client from '../../api/client'
 import NewAppointmentDialog from './NewAppointmentDialog'
-import { formatStoreTime } from './slots'
+import { formatStoreTime } from '../../lib/storeTime'
 
 interface Appointment {
   id: number; status: string; total_amount: number
