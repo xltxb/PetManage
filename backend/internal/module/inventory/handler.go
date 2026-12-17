@@ -10,10 +10,18 @@ import (
 
 // Handler processes inventory HTTP requests.
 type Handler struct {
-	svc *Service
+	// svc returns the service for one request: with row-level security
+	// each request has its own database connection (pkg/dbscope).
+	svc func(*gin.Context) *Service
 }
 
+// NewHandler serves every request with the same service (tests).
 func NewHandler(svc *Service) *Handler {
+	return &Handler{svc: func(*gin.Context) *Service { return svc }}
+}
+
+// NewScopedHandler builds the service per request.
+func NewScopedHandler(svc func(*gin.Context) *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
@@ -30,7 +38,7 @@ func (h *Handler) SaleOut(c *gin.Context) {
 		response.Error(c, apperr.BadRequest("参数校验失败"))
 		return
 	}
-	if err := h.svc.SaleOut(authctx.TenantID(c), authctx.StoreID(c), req.ProductID, req.Quantity, authctx.UserID(c), req.RefType, req.RefID); err != nil {
+	if err := h.svc(c).SaleOut(authctx.TenantID(c), authctx.StoreID(c), req.ProductID, req.Quantity, authctx.UserID(c), req.RefType, req.RefID); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -50,7 +58,7 @@ func (h *Handler) PurchaseIn(c *gin.Context) {
 		response.Error(c, apperr.BadRequest("参数校验失败"))
 		return
 	}
-	if err := h.svc.PurchaseIn(authctx.TenantID(c), authctx.StoreID(c), req.ProductID, req.Quantity, authctx.UserID(c), req.RefType, req.RefID); err != nil {
+	if err := h.svc(c).PurchaseIn(authctx.TenantID(c), authctx.StoreID(c), req.ProductID, req.Quantity, authctx.UserID(c), req.RefType, req.RefID); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -69,7 +77,7 @@ func (h *Handler) Adjust(c *gin.Context) {
 		response.Error(c, apperr.BadRequest("参数校验失败"))
 		return
 	}
-	if err := h.svc.Adjust(authctx.TenantID(c), authctx.StoreID(c), req.ProductID, req.Delta, authctx.UserID(c), req.Remark); err != nil {
+	if err := h.svc(c).Adjust(authctx.TenantID(c), authctx.StoreID(c), req.ProductID, req.Delta, authctx.UserID(c), req.Remark); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -78,7 +86,7 @@ func (h *Handler) Adjust(c *gin.Context) {
 
 // Alerts handles GET /api/v1/inventory/alerts.
 func (h *Handler) Alerts(c *gin.Context) {
-	alerts, err := h.svc.repo.CheckSafetyStock(authctx.TenantID(c), authctx.StoreID(c))
+	alerts, err := h.svc(c).repo.CheckSafetyStock(authctx.TenantID(c), authctx.StoreID(c))
 	if err != nil {
 		response.Error(c, apperr.Internal(err))
 		return
@@ -91,7 +99,7 @@ func (h *Handler) Alerts(c *gin.Context) {
 
 // Products handles GET /api/v1/inventory/products.
 func (h *Handler) Products(c *gin.Context) {
-	list, err := h.svc.repo.ListStock(authctx.TenantID(c), authctx.StoreID(c))
+	list, err := h.svc(c).repo.ListStock(authctx.TenantID(c), authctx.StoreID(c))
 	if err != nil {
 		response.Error(c, apperr.Internal(err))
 		return

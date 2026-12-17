@@ -116,7 +116,18 @@ psql "$DB_DSN" -f backend/migrations/000002_seed_data.up.sql
 psql "$DB_DSN" -f backend/migrations/000003_auth_lockout_idempotency.up.sql
 psql "$DB_DSN" -f backend/migrations/000004_multi_tenant.up.sql
 psql "$DB_DSN" -f backend/migrations/000005_tenant_id_required.up.sql
+psql "$DB_DSN" -f backend/migrations/000006_row_level_security.up.sql
 ```
+
+迁移 000006 为业务表开启了数据库行级安全（RLS）：每个连接只能看到、写入自己商户的数据。**超级用户和带 BYPASSRLS 的角色不受 RLS 约束**，而 Docker 官方镜像里 `POSTGRES_USER` 建的账号正是超级用户。所以迁移用上面的账号执行，服务改用一个普通角色连接：
+
+```bash
+psql "$DB_DSN" -v app_password="'换成强密码'" -f backend/deploy/app_role.sql
+# 然后把服务的 DB_DSN 改成 pawprint_app 账号，例如
+# DB_DSN=postgres://pawprint_app:换成强密码@localhost:5432/pawprint?sslmode=disable
+```
+
+以后新的迁移加了表，再执行一次 `app_role.sql` 补授权（可重复执行）。服务启动时如果发现连接的是超级用户或带 BYPASSRLS 的角色，会打印警告：这时商户隔离只靠应用层过滤。
 
 种子数据中的演示账号密码统一为：
 
@@ -268,13 +279,19 @@ cd backend && go test ./...
 cd admin && npm run build
 ```
 
+后端集成测试连真实数据库，默认跳过。要运行时，`PAWPRINT_TEST_DSN` 必须是上面 `app_role.sql` 建的普通角色（不能是超级用户），否则 RLS 测试会失败；测试夹具自己会另开一个绕过 RLS 的连接：
+
+```bash
+PAWPRINT_TEST_DSN='host=localhost dbname=pawprint_test user=pawprint_app password=... sslmode=disable' go test ./internal/router/
+```
+
 ## 数据和业务约束
 
 核心业务约束来自 `files/PawPrint宠物店SaaS开发文档.md`、`files/schema.sql` 和 `files/测试用例.md`：
 
 - 金额统一以“分”为单位存储和计算
 - 时间统一存储为 UTC，展示层按门店时区转换
-- 多门店数据隔离由 `X-Store-Id` 和 store-scope 中间件约束
+- 多商户隔离：应用层每个查询都带商户条件，数据库层用行级安全兜底；门店隔离由 `X-Store-Id` 和 store-scope 中间件约束
 - 主要业务表使用 `deleted_at` 软删除
 - 预约、寄养、结算等模块通过状态机控制合法流转
 - 写操作设计上支持幂等键 `Idempotency-Key`

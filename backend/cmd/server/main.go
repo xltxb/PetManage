@@ -12,6 +12,7 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 
 	"pawprint/backend/internal/config"
+	"pawprint/backend/internal/pkg/dbscope"
 	"pawprint/backend/internal/router"
 )
 
@@ -36,6 +37,15 @@ func main() {
 	}
 	sqlDB.SetMaxOpenConns(25)
 	sqlDB.SetMaxIdleConns(10)
+
+	// Row-level security does not bind superusers or BYPASSRLS roles.
+	if bypass, err := dbscope.RoleBypassesRLS(db); err != nil {
+		log.Printf("WARNING: cannot check the database role: %v", err)
+	} else if bypass {
+		log.Printf("WARNING: the database role in DB_DSN is a superuser or has BYPASSRLS, so row-level " +
+			"security does not apply and tenant isolation rests on the application alone. " +
+			"Connect as an ordinary role (backend/deploy/app_role.sql).")
+	}
 
 	// Setup router
 	r := router.Setup(db, cfg)

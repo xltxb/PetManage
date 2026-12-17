@@ -23,6 +23,7 @@ import (
 	"pawprint/backend/internal/module/setting"
 	"pawprint/backend/internal/module/settlement"
 	"pawprint/backend/internal/module/wx"
+	"pawprint/backend/internal/pkg/dbscope"
 	"pawprint/backend/internal/pkg/secretbox"
 )
 
@@ -73,96 +74,115 @@ func Setup(db *gorm.DB, cfg *config.Config) *gin.Engine {
 	integration.RegisterRoutes(protected, integration.NewHandler(integrationSvc), authSvc)
 	importEnvCredentials(cfg, integrationSvc)
 
-	// Notification
-	notifRepo := notification.NewRepository(db)
-	notifSvc := notification.NewService(notifRepo)
-	notifSvc.SetFeatureFlags(cfg.FeatureSMSEnabled, cfg.FeatureWechatEnabled)
-	notifSvc.SetChannelConfig(integrationSvc)
-	notifHandler := notification.NewHandler(notifSvc)
-	notification.RegisterRoutes(protected, notifHandler, authSvc, idem)
+	// Business data is protected by row-level security (migration 000006):
+	// every request works on its own connection, limited to its tenant, and
+	// the services for the request are built on that connection.
+	protected.Use(dbscope.Tenant(db))
+	servicesFor := func(c *gin.Context) *services {
+		if v, ok := c.Get(servicesKey); ok {
+			return v.(*services)
+		}
+		conn := dbscope.From(c)
+		if conn == nil {
+			panic("router: request has no database scope")
+		}
+		svcs := newServices(conn, cfg, integrationSvc)
+		c.Set(servicesKey, svcs)
+		return svcs
+	}
 
-	// Settings
-	settingRepo := setting.NewRepository(db)
-	settingSvc := setting.NewService(settingRepo)
-	settingHandler := setting.NewHandler(settingSvc)
-	setting.RegisterRoutes(protected, settingHandler, authSvc, idem)
+	notification.RegisterRoutes(protected, notification.NewScopedHandler(func(c *gin.Context) *notification.Service { return servicesFor(c).notification }), authSvc, idem)
+	setting.RegisterRoutes(protected, setting.NewScopedHandler(func(c *gin.Context) *setting.Service { return servicesFor(c).setting }), authSvc, idem)
+	dashboard.RegisterRoutes(protected, dashboard.NewScopedHandler(func(c *gin.Context) *dashboard.Service { return servicesFor(c).dashboard }), authSvc)
+	appointment.RegisterRoutes(protected, appointment.NewScopedHandler(func(c *gin.Context) *appointment.Service { return servicesFor(c).appointment }), authSvc, idem)
+	pet.RegisterRoutes(protected, pet.NewScopedHandler(func(c *gin.Context) *pet.Service { return servicesFor(c).pet }), authSvc, idem)
+	member.RegisterRoutes(protected, member.NewScopedHandler(func(c *gin.Context) *member.Service { return servicesFor(c).member }), authSvc, idem)
+	inventory.RegisterRoutes(protected, inventory.NewScopedHandler(func(c *gin.Context) *inventory.Service { return servicesFor(c).inventory }), authSvc, idem)
+	settlement.RegisterRoutes(protected, settlement.NewScopedHandler(func(c *gin.Context) *settlement.Service { return servicesFor(c).settlement }), authSvc, idem)
+	boarding.RegisterRoutes(protected, boarding.NewScopedHandler(func(c *gin.Context) *boarding.Service { return servicesFor(c).boarding }), authSvc, idem)
+	analytics.RegisterRoutes(protected, analytics.NewScopedHandler(func(c *gin.Context) *analytics.Service { return servicesFor(c).analytics }), authSvc)
 
-	// Dashboard
-	dashRepo := dashboard.NewRepository(db)
-	dashSvc := dashboard.NewService(dashRepo, cfg.Timezone)
-	dashHandler := dashboard.NewHandler(dashSvc)
-	dashboard.RegisterRoutes(protected, dashHandler, authSvc)
+	// WeChat mini-program routes (customer-facing). The tenant is known only
+	// once the service has resolved the AppID, so the connection starts
+	// unbound (it sees no tenant's rows) and is bound by the service.
+	wxRoutes := v1.Group("", dbscope.Unbound(db))
+	wx.RegisterRoutes(wxRoutes, wx.NewScopedHandler(func(c *gin.Context) *wx.Service {
+		conn := dbscope.From(c)
+		svcs := servicesFor(c)
+		return wx.NewService(wx.NewRepository(conn), svcs.appointment,
+			wx.WithSettings(svcs.setting),
+			// Separate key from staff tokens so the two can never be swapped.
+			wx.WithTokenSecret(cfg.JWT.AccessSecret+"|wx-customer"),
+			// The tenant comes from the mini-program's AppID; the openid from
+			// WeChat, with the tenant's own AppSecret.
+			wx.WithIntegrations(integrationSvc),
+			wx.WithSessionExchanger(wx.NewHTTPExchanger(cfg.WechatAPIBase)),
+			wx.WithDevLogin(!cfg.IsProd()),
+			wx.WithTenantBinder(func(tenantID int64) error { return dbscope.SetTenant(conn, tenantID) }),
+		)
+	}), idem, loginLimit)
 
-	// Appointment
-	apptRepo := appointment.NewRepository(db)
-	apptSvc := appointment.NewService(apptRepo, appointment.WithNotifier(notifSvc), appointment.WithSettings(settingSvc))
-	apptHandler := appointment.NewHandler(apptSvc)
-	appointment.RegisterRoutes(protected, apptHandler, authSvc, idem)
+	return r
+}
 
-	// WeChat mini-program routes (customer-facing)
-	wxRepo := wx.NewRepository(db)
-	wxSvc := wx.NewService(wxRepo, apptSvc,
-		wx.WithSettings(settingSvc),
-		// Separate key from staff tokens so the two can never be swapped.
-		wx.WithTokenSecret(cfg.JWT.AccessSecret+"|wx-customer"),
-		// The tenant comes from the mini-program's AppID; the openid from
-		// WeChat, with the tenant's own AppSecret.
-		wx.WithIntegrations(integrationSvc),
-		wx.WithSessionExchanger(wx.NewHTTPExchanger(cfg.WechatAPIBase)),
-		wx.WithDevLogin(!cfg.IsProd()),
-	)
-	wxHandler := wx.NewHandler(wxSvc)
-	wx.RegisterRoutes(v1, wxHandler, idem, loginLimit)
+const servicesKey = "router.services"
 
-	// Pet
-	petRepo := pet.NewRepository(db)
-	petSvc := pet.NewService(petRepo)
-	petHandler := pet.NewHandler(petSvc)
-	pet.RegisterRoutes(protected, petHandler, authSvc, idem)
+// services are one request's business services, all on the request's own
+// database connection (and so within its tenant).
+type services struct {
+	notification *notification.Service
+	setting      *setting.Service
+	dashboard    *dashboard.Service
+	appointment  *appointment.Service
+	pet          *pet.Service
+	member       *member.Service
+	inventory    *inventory.Service
+	settlement   *settlement.Service
+	boarding     *boarding.Service
+	analytics    *analytics.Service
+}
 
-	// Member
-	memberRepo := member.NewRepository(db)
-	memberSvc := member.NewService(memberRepo, member.WithSettings(settingSvc))
-	memberHandler := member.NewHandler(memberSvc)
-	member.RegisterRoutes(protected, memberHandler, authSvc, idem)
+func newServices(db *gorm.DB, cfg *config.Config, integrations *integration.Service) *services {
+	s := &services{}
 
-	// Inventory
-	invRepo := inventory.NewRepository(db)
-	invSvc := inventory.NewService(invRepo, inventory.WithNotifier(notifSvc), inventory.WithSettings(settingSvc))
-	invHandler := inventory.NewHandler(invSvc)
-	inventory.RegisterRoutes(protected, invHandler, authSvc, idem)
+	s.notification = notification.NewService(notification.NewRepository(db))
+	s.notification.SetFeatureFlags(cfg.FeatureSMSEnabled, cfg.FeatureWechatEnabled)
+	s.notification.SetChannelConfig(integrations)
 
-	// Settlement
-	setRepo := settlement.NewRepository(db)
+	s.setting = setting.NewService(setting.NewRepository(db))
+	s.dashboard = dashboard.NewService(dashboard.NewRepository(db), cfg.Timezone)
+	s.appointment = appointment.NewService(appointment.NewRepository(db),
+		appointment.WithNotifier(s.notification), appointment.WithSettings(s.setting))
+	s.pet = pet.NewService(pet.NewRepository(db))
+	s.member = member.NewService(member.NewRepository(db), member.WithSettings(s.setting))
+	s.inventory = inventory.NewService(inventory.NewRepository(db),
+		inventory.WithNotifier(s.notification), inventory.WithSettings(s.setting))
+
 	// Every settlement operation writes settlement, member and inventory rows
 	// through services bound to one transaction, so it commits all or nothing.
 	settlementTxDeps := func(tx *gorm.DB) settlement.Deps {
 		txRepo := settlement.NewRepository(tx)
 		return settlement.Deps{
 			Repo:    txRepo,
-			Members: member.NewService(member.NewRepository(tx), member.WithSettings(settingSvc)),
+			Members: member.NewService(member.NewRepository(tx), member.WithSettings(s.setting)),
 			Inventory: inventory.NewService(inventory.NewRepository(tx),
-				inventory.WithNotifier(notifSvc), inventory.WithSettings(settingSvc)),
+				inventory.WithNotifier(s.notification), inventory.WithSettings(s.setting)),
 			Prints: txRepo,
 		}
 	}
-	settlementTxRunner := func(fn func(settlement.Deps) error) error {
-		return db.Transaction(func(tx *gorm.DB) error { return fn(settlementTxDeps(tx)) })
-	}
-	setSvc := settlement.NewService(
+	setRepo := settlement.NewRepository(db)
+	s.settlement = settlement.NewService(
 		setRepo,
-		settlement.WithMemberEffects(memberSvc),
-		settlement.WithInventoryEffects(invSvc),
+		settlement.WithMemberEffects(s.member),
+		settlement.WithInventoryEffects(s.inventory),
 		settlement.WithPrintJobs(setRepo),
-		settlement.WithTxRunner(settlementTxRunner),
+		settlement.WithTxRunner(func(fn func(settlement.Deps) error) error {
+			return db.Transaction(func(tx *gorm.DB) error { return fn(settlementTxDeps(tx)) })
+		}),
 	)
-	setHandler := settlement.NewHandler(setSvc)
-	settlement.RegisterRoutes(protected, setHandler, authSvc, idem)
 
-	// Boarding
-	boardingRepo := boarding.NewRepository(db)
-	boardingSvc := boarding.NewService(boardingRepo,
-		boarding.WithSettlementCreator(setSvc),
+	s.boarding = boarding.NewService(boarding.NewRepository(db),
+		boarding.WithSettlementCreator(s.settlement),
 		// Check-out creates its settlement inside the order's transaction.
 		boarding.WithTxRunner(func(fn func(boarding.Repository, boarding.SettlementCreator) error) error {
 			return db.Transaction(func(tx *gorm.DB) error {
@@ -175,16 +195,8 @@ func Setup(db *gorm.DB, cfg *config.Config) *gin.Engine {
 			})
 		}),
 	)
-	boardingHandler := boarding.NewHandler(boardingSvc)
-	boarding.RegisterRoutes(protected, boardingHandler, authSvc, idem)
-
-	// Analytics
-	analyticsRepo := analytics.NewRepository(db)
-	analyticsSvc := analytics.NewService(analyticsRepo)
-	analyticsHandler := analytics.NewHandler(analyticsSvc)
-	analytics.RegisterRoutes(protected, analyticsHandler, authSvc)
-
-	return r
+	s.analytics = analytics.NewService(analytics.NewRepository(db))
+	return s
 }
 
 // importEnvCredentials copies the old single-merchant WECHAT_* / SMS_*
