@@ -11,9 +11,11 @@ import (
 	"pawprint/backend/internal/pkg/response"
 )
 
-// StoreScope enforces multi-store isolation.
-// Extracts X-Store-Id header and validates user has access to that store.
-// super_admin can pass X-Store-Id: * for cross-store queries.
+// StoreScope enforces multi-store isolation within the user's tenant.
+// Extracts X-Store-Id header and validates user has access to that store,
+// which must belong to the user's tenant (auth.VerifyStoreAccess checks it).
+// super_admin can pass X-Store-Id: * for all stores; queries must still be
+// limited to the user's tenant (authctx.TenantID).
 func StoreScope(authSvc *auth.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		role, _ := c.Get("role")

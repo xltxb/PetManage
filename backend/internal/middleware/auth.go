@@ -32,6 +32,7 @@ func AuthRequired(authSvc *auth.Service) gin.HandlerFunc {
 		}
 
 		c.Set("user_id", claims.UserID)
+		c.Set("tenant_id", claims.TenantID)
 		c.Set("store_id", claims.StoreID)
 		c.Set("role", claims.Role)
 		c.Next()

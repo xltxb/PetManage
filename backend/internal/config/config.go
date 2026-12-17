@@ -15,6 +15,11 @@ type Config struct {
 	JWT      JWTConfig
 	Timezone string
 
+	// DefaultTenantCode is used when a login names no tenant, so that a
+	// single-merchant installation keeps working without tenant codes.
+	// Set DEFAULT_TENANT_CODE to "none" to make every login name its tenant.
+	DefaultTenantCode string
+
 	FeatureSMSEnabled    bool
 	FeatureWechatEnabled bool
 	FeatureOnlineBooking bool
@@ -51,6 +56,8 @@ func Load(configPath string) (*Config, error) {
 			RefreshSecret: os.Getenv("JWT_REFRESH_SECRET"),
 		},
 		Timezone: getEnv("DEFAULT_TIMEZONE", "Asia/Shanghai"),
+
+		DefaultTenantCode: defaultTenantCode(os.Getenv("DEFAULT_TENANT_CODE")),
 
 		FeatureSMSEnabled:    getEnvBool("FEATURE_SMS_ENABLED", false),
 		FeatureWechatEnabled: getEnvBool("FEATURE_WECHAT_ENABLED", false),
@@ -106,6 +113,18 @@ func getEnv(key, defaultVal string) string {
 		return v
 	}
 	return defaultVal
+}
+
+// defaultTenantCode reads DEFAULT_TENANT_CODE: unset means the tenant that
+// migration 000004 creates for existing data, "none" means no default.
+func defaultTenantCode(v string) string {
+	switch v {
+	case "":
+		return "default"
+	case "none":
+		return ""
+	}
+	return v
 }
 
 func getEnvBool(key string, defaultVal bool) bool {

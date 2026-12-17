@@ -14,6 +14,7 @@ import (
 
 // mockRepo implements Repository for testing
 type mockRepo struct {
+	tenants      map[string]*Tenant
 	users        map[string]*User
 	stores       map[int64][]StoreInfo
 	permissions  map[int64][]string
@@ -23,6 +24,9 @@ type mockRepo struct {
 
 func newMockRepo() *mockRepo {
 	return &mockRepo{
+		tenants: map[string]*Tenant{
+			"default": {ID: 1, Code: "default", Name: "默认商户", Status: TenantActive},
+		},
 		users:       make(map[string]*User),
 		stores:      make(map[int64][]StoreInfo),
 		permissions: make(map[int64][]string),
@@ -30,12 +34,36 @@ func newMockRepo() *mockRepo {
 	}
 }
 
-func (m *mockRepo) FindUserByUsername(username string) (*User, error) {
-	u, ok := m.users[username]
+func (m *mockRepo) FindTenantByCode(code string) (*Tenant, error) {
+	t, ok := m.tenants[code]
 	if !ok {
 		return nil, gorm.ErrRecordNotFound
 	}
-	return u, nil
+	return t, nil
+}
+
+func (m *mockRepo) FindTenantByID(id int64) (*Tenant, error) {
+	for _, t := range m.tenants {
+		if t.ID == id {
+			return t, nil
+		}
+	}
+	return nil, gorm.ErrRecordNotFound
+}
+
+// FindUserByUsername matches a user only within their own tenant.
+func (m *mockRepo) FindUserByUsername(tenantID int64, username string) (*User, error) {
+	for _, u := range m.users {
+		if u.Username == username && u.TenantID == tenantID {
+			return u, nil
+		}
+	}
+	return nil, gorm.ErrRecordNotFound
+}
+
+func newTestService(repo *mockRepo) *Service {
+	return NewService(repo, "access-secret-32-chars-minimum!!", "refresh-secret-32-chars-minimum!!",
+		WithDefaultTenant("default"))
 }
 
 func (m *mockRepo) FindUserByID(id int64) (*User, error) {
@@ -99,7 +127,7 @@ func mustHashPassword(pw string) string {
 
 func TestLoginLocksAccountAfterFiveFailures(t *testing.T) {
 	repo := newMockRepo()
-	repo.users["admin"] = &User{
+	repo.users["admin"] = &User{TenantID: 1,
 		ID:           1,
 		Username:     "admin",
 		PasswordHash: mustHashPassword("pawprint123"),
@@ -107,15 +135,15 @@ func TestLoginLocksAccountAfterFiveFailures(t *testing.T) {
 	}
 	repo.stores[1] = []StoreInfo{{ID: 1, Name: "旗舰店", Role: "super_admin"}}
 
-	svc := NewService(repo, "access-secret-32-chars-minimum!!", "refresh-secret-32-chars-minimum!!")
+	svc := newTestService(repo)
 	for i := 0; i < 5; i++ {
-		_, err := svc.Login("admin", "wrong-password")
+		_, err := svc.Login("", "admin", "wrong-password")
 		if err == nil {
 			t.Fatalf("failure %d returned nil error", i+1)
 		}
 	}
 
-	_, err := svc.Login("admin", "pawprint123")
+	_, err := svc.Login("", "admin", "pawprint123")
 	if err == nil {
 		t.Fatal("expected locked account error")
 	}
@@ -127,7 +155,7 @@ func TestLoginLocksAccountAfterFiveFailures(t *testing.T) {
 
 func TestLoginSuccess(t *testing.T) {
 	repo := newMockRepo()
-	repo.users["admin"] = &User{
+	repo.users["admin"] = &User{TenantID: 1,
 		ID:           1,
 		Username:     "admin",
 		PasswordHash: mustHashPassword("pawprint123"),
@@ -138,9 +166,9 @@ func TestLoginSuccess(t *testing.T) {
 		{ID: 1, Name: "旗舰店", Role: "super_admin"},
 	}
 
-	svc := NewService(repo, "access-secret-32-chars-minimum!!", "refresh-secret-32-chars-minimum!!")
+	svc := newTestService(repo)
 
-	resp, err := svc.Login("admin", "pawprint123")
+	resp, err := svc.Login("", "admin", "pawprint123")
 	if err != nil {
 		t.Fatalf("Login() error: %v", err)
 	}
@@ -160,15 +188,15 @@ func TestLoginSuccess(t *testing.T) {
 
 func TestLoginBadPassword(t *testing.T) {
 	repo := newMockRepo()
-	repo.users["admin"] = &User{
+	repo.users["admin"] = &User{TenantID: 1,
 		ID: 1, Username: "admin",
 		PasswordHash: mustHashPassword("correct"),
 		Status:       1,
 	}
 
-	svc := NewService(repo, "access-secret-32-chars-minimum!!", "refresh-secret-32-chars-minimum!!")
+	svc := newTestService(repo)
 
-	_, err := svc.Login("admin", "wrong")
+	_, err := svc.Login("", "admin", "wrong")
 	if err == nil {
 		t.Fatal("expected error for wrong password")
 	}
@@ -180,9 +208,9 @@ func TestLoginBadPassword(t *testing.T) {
 
 func TestLoginUserNotFound(t *testing.T) {
 	repo := newMockRepo()
-	svc := NewService(repo, "access-secret-32-chars-minimum!!", "refresh-secret-32-chars-minimum!!")
+	svc := newTestService(repo)
 
-	_, err := svc.Login("nonexistent", "pw")
+	_, err := svc.Login("", "nonexistent", "pw")
 	if err == nil {
 		t.Fatal("expected error for nonexistent user")
 	}
@@ -190,13 +218,13 @@ func TestLoginUserNotFound(t *testing.T) {
 
 func TestRefreshToken(t *testing.T) {
 	repo := newMockRepo()
-	repo.users["admin"] = &User{ID: 1, Username: "admin", Status: 1,
+	repo.users["admin"] = &User{TenantID: 1, ID: 1, Username: "admin", Status: 1,
 		PasswordHash: mustHashPassword("pw")}
 	repo.stores[1] = []StoreInfo{{ID: 1, Name: "旗舰店", Role: "super_admin"}}
 
-	svc := NewService(repo, "access-secret-32-chars-minimum!!", "refresh-secret-32-chars-minimum!!")
+	svc := newTestService(repo)
 
-	loginResp, err := svc.Login("admin", "pw")
+	loginResp, err := svc.Login("", "admin", "pw")
 	if err != nil {
 		t.Fatalf("Login() error: %v", err)
 	}
@@ -212,9 +240,9 @@ func TestRefreshToken(t *testing.T) {
 
 func TestSwitchStoreUnauthorized(t *testing.T) {
 	repo := newMockRepo()
-	svc := NewService(repo, "access-secret-32-chars-minimum!!", "refresh-secret-32-chars-minimum!!")
+	svc := newTestService(repo)
 
-	_, err := svc.SwitchStore(1, 999)
+	_, err := svc.SwitchStore(1, 1, 999)
 	if err == nil {
 		t.Fatal("expected error for unauthorized store")
 	}
@@ -222,13 +250,13 @@ func TestSwitchStoreUnauthorized(t *testing.T) {
 
 func TestParseAccessToken(t *testing.T) {
 	repo := newMockRepo()
-	repo.users["admin"] = &User{ID: 1, Username: "admin", Status: 1,
+	repo.users["admin"] = &User{TenantID: 1, ID: 1, Username: "admin", Status: 1,
 		PasswordHash: mustHashPassword("pw")}
 	repo.stores[1] = []StoreInfo{{ID: 1, Name: "旗舰店", Role: "super_admin"}}
 
-	svc := NewService(repo, "access-secret-32-chars-minimum!!", "refresh-secret-32-chars-minimum!!")
+	svc := newTestService(repo)
 
-	resp, _ := svc.Login("admin", "pw")
+	resp, _ := svc.Login("", "admin", "pw")
 	claims, err := svc.ParseAccessToken(resp.AccessToken)
 	if err != nil {
 		t.Fatalf("ParseAccessToken() error: %v", err)
@@ -248,7 +276,7 @@ func TestVerifyStoreAccess(t *testing.T) {
 		Role: Role{Code: "store_manager", Name: "店长"},
 	}
 
-	svc := NewService(repo, "access-secret-32-chars-minimum!!", "refresh-secret-32-chars-minimum!!")
+	svc := newTestService(repo)
 
 	info, err := svc.VerifyStoreAccess(1, 1)
 	if err != nil {
@@ -263,7 +291,7 @@ func TestGetPermissions(t *testing.T) {
 	repo := newMockRepo()
 	repo.permissions[1] = []string{"appointment:create", "dashboard:view"}
 
-	svc := NewService(repo, "access-secret-32-chars-minimum!!", "refresh-secret-32-chars-minimum!!")
+	svc := newTestService(repo)
 
 	perms, err := svc.GetPermissions(1, 1)
 	if err != nil {
@@ -277,7 +305,7 @@ func TestGetPermissions(t *testing.T) {
 func TestLoginAfterExpiredLockAllowsFreshAttempts(t *testing.T) {
 	repo := newMockRepo()
 	expired := time.Now().UTC().Add(-time.Minute)
-	repo.users["admin"] = &User{
+	repo.users["admin"] = &User{TenantID: 1,
 		ID:               1,
 		Username:         "admin",
 		PasswordHash:     mustHashPassword("pawprint123"),
@@ -286,10 +314,10 @@ func TestLoginAfterExpiredLockAllowsFreshAttempts(t *testing.T) {
 		LockedUntil:      &expired,
 	}
 	repo.stores[1] = []StoreInfo{{ID: 1, Name: "旗舰店", Role: "super_admin"}}
-	svc := NewService(repo, "access-secret-32-chars-minimum!!", "refresh-secret-32-chars-minimum!!")
+	svc := newTestService(repo)
 
 	// One typo after the lock expired must not re-lock the account.
-	if _, err := svc.Login("admin", "wrong-password"); err == nil {
+	if _, err := svc.Login("", "admin", "wrong-password"); err == nil {
 		t.Fatal("wrong password should fail")
 	}
 	u := repo.users["admin"]
@@ -299,7 +327,7 @@ func TestLoginAfterExpiredLockAllowsFreshAttempts(t *testing.T) {
 	if u.LockedUntil != nil {
 		t.Fatalf("account re-locked after one failure: %v", u.LockedUntil)
 	}
-	if _, err := svc.Login("admin", "pawprint123"); err != nil {
+	if _, err := svc.Login("", "admin", "pawprint123"); err != nil {
 		t.Fatalf("correct password after expired lock: %v", err)
 	}
 }
@@ -307,11 +335,11 @@ func TestLoginAfterExpiredLockAllowsFreshAttempts(t *testing.T) {
 func TestRefreshKeepsLastUsedStore(t *testing.T) {
 	repo := newMockRepo()
 	last := int64(2)
-	repo.users["admin"] = &User{ID: 1, Username: "admin", PasswordHash: mustHashPassword("pawprint123"), Status: 1, LastStoreID: &last}
+	repo.users["admin"] = &User{TenantID: 1, ID: 1, Username: "admin", PasswordHash: mustHashPassword("pawprint123"), Status: 1, LastStoreID: &last}
 	repo.stores[1] = []StoreInfo{{ID: 1, Name: "旗舰店", Role: "store_manager"}, {ID: 2, Name: "分店", Role: "front_desk"}}
-	svc := NewService(repo, "access-secret-32-chars-minimum!!", "refresh-secret-32-chars-minimum!!")
+	svc := newTestService(repo)
 
-	login, err := svc.Login("admin", "pawprint123")
+	login, err := svc.Login("", "admin", "pawprint123")
 	if err != nil {
 		t.Fatalf("Login error = %v", err)
 	}
@@ -335,11 +363,11 @@ func TestRefreshKeepsLastUsedStore(t *testing.T) {
 func TestLoginFallsBackToFirstStoreWhenLastStoreRevoked(t *testing.T) {
 	repo := newMockRepo()
 	revoked := int64(9)
-	repo.users["admin"] = &User{ID: 1, Username: "admin", PasswordHash: mustHashPassword("pawprint123"), Status: 1, LastStoreID: &revoked}
+	repo.users["admin"] = &User{TenantID: 1, ID: 1, Username: "admin", PasswordHash: mustHashPassword("pawprint123"), Status: 1, LastStoreID: &revoked}
 	repo.stores[1] = []StoreInfo{{ID: 1, Name: "旗舰店", Role: "store_manager"}}
-	svc := NewService(repo, "access-secret-32-chars-minimum!!", "refresh-secret-32-chars-minimum!!")
+	svc := newTestService(repo)
 
-	login, err := svc.Login("admin", "pawprint123")
+	login, err := svc.Login("", "admin", "pawprint123")
 	if err != nil {
 		t.Fatalf("Login error = %v", err)
 	}

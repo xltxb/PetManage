@@ -15,39 +15,74 @@ import (
 
 // Service handles authentication business logic.
 type Service struct {
-	repo          Repository
-	accessSecret  string
-	refreshSecret string
+	repo              Repository
+	accessSecret      string
+	refreshSecret     string
+	defaultTenantCode string
 }
 
-func NewService(repo Repository, accessSecret, refreshSecret string) *Service {
-	return &Service{
+// Option configures a Service.
+type Option func(*Service)
+
+// WithDefaultTenant sets the tenant used when a login names none, so that
+// a single-merchant installation keeps working without tenant codes.
+func WithDefaultTenant(code string) Option {
+	return func(s *Service) { s.defaultTenantCode = code }
+}
+
+func NewService(repo Repository, accessSecret, refreshSecret string, opts ...Option) *Service {
+	s := &Service{
 		repo:          repo,
 		accessSecret:  accessSecret,
 		refreshSecret: refreshSecret,
 	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // AccessClaims for access tokens.
 type AccessClaims struct {
 	jwt.RegisteredClaims
-	UserID  int64  `json:"uid"`
-	StoreID int64  `json:"store_id"`
-	Role    string `json:"role"`
+	UserID   int64  `json:"uid"`
+	TenantID int64  `json:"tid"`
+	StoreID  int64  `json:"store_id"`
+	Role     string `json:"role"`
 }
 
 // RefreshClaims for refresh tokens.
 type RefreshClaims struct {
 	jwt.RegisteredClaims
-	UserID int64 `json:"uid"`
+	UserID   int64 `json:"uid"`
+	TenantID int64 `json:"tid"`
 }
 
-// Login authenticates a user and returns tokens with store access list.
-func (s *Service) Login(username, password string) (*LoginResponse, error) {
-	user, err := s.repo.FindUserByUsername(username)
+// errBadCredentials is the one answer for an unknown tenant, an unknown
+// user and a wrong password, so that none of them can be probed.
+func errBadCredentials() error { return apperr.Unauthorized("商户编码、用户名或密码错误") }
+
+// Login authenticates a user of the named tenant and returns tokens with
+// store access list. An empty tenantCode means the default tenant.
+func (s *Service) Login(tenantCode, username, password string) (*LoginResponse, error) {
+	if tenantCode == "" {
+		tenantCode = s.defaultTenantCode
+	}
+	if tenantCode == "" {
+		return nil, apperr.BadRequest("请填写商户编码")
+	}
+	tenant, err := s.repo.FindTenantByCode(tenantCode)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, apperr.Unauthorized("用户名或密码错误")
+			return nil, errBadCredentials()
+		}
+		return nil, apperr.Internal(err)
+	}
+
+	user, err := s.repo.FindUserByUsername(tenant.ID, username)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, errBadCredentials()
 		}
 		return nil, apperr.Internal(err)
 	}
@@ -72,10 +107,16 @@ func (s *Service) Login(username, password string) (*LoginResponse, error) {
 			lockedUntil = &until
 		}
 		_ = s.repo.IncrementFailedLogin(user.ID, lockedUntil)
-		return nil, apperr.Unauthorized("用户名或密码错误")
+		return nil, errBadCredentials()
 	}
 
 	_ = s.repo.ResetFailedLogin(user.ID)
+
+	// Said only after the password checked out, so it reveals nothing to
+	// someone guessing tenant codes.
+	if tenant.Status != TenantActive {
+		return nil, errTenantDisabled()
+	}
 
 	stores, err := s.repo.FindUserStores(user.ID)
 	if err != nil {
@@ -85,12 +126,16 @@ func (s *Service) Login(username, password string) (*LoginResponse, error) {
 		return nil, apperr.Forbidden("未分配到任何门店")
 	}
 
-	return s.issueLoginTokens(user, stores)
+	return s.issueLoginTokens(tenant, user, stores)
+}
+
+func errTenantDisabled() error {
+	return apperr.New(errcode.TenantDisabled, "商户已停用，请联系平台")
 }
 
 // issueLoginTokens scopes a new token pair to the user's last-used store
 // when they still have access to it, else to their first store.
-func (s *Service) issueLoginTokens(user *User, stores []StoreInfo) (*LoginResponse, error) {
+func (s *Service) issueLoginTokens(tenant *Tenant, user *User, stores []StoreInfo) (*LoginResponse, error) {
 	current := stores[0]
 	if user.LastStoreID != nil {
 		for _, st := range stores {
@@ -101,11 +146,11 @@ func (s *Service) issueLoginTokens(user *User, stores []StoreInfo) (*LoginRespon
 		}
 	}
 
-	access, err := s.issueAccess(user.ID, current.ID, current.Role)
+	access, err := s.issueAccess(tenant.ID, user.ID, current.ID, current.Role)
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
-	refresh, err := s.issueRefresh(user.ID)
+	refresh, err := s.issueRefresh(tenant.ID, user.ID)
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
@@ -115,6 +160,7 @@ func (s *Service) issueLoginTokens(user *User, stores []StoreInfo) (*LoginRespon
 		RefreshToken:   refresh,
 		Stores:         stores,
 		CurrentStoreID: current.ID,
+		Tenant:         TenantInfo{ID: tenant.ID, Code: tenant.Code, Name: tenant.Name},
 	}, nil
 }
 
@@ -128,13 +174,21 @@ func (s *Service) RefreshToken(refreshToken string) (*LoginResponse, error) {
 			}
 			return []byte(s.refreshSecret), nil
 		})
-	if err != nil || !token.Valid {
+	// Tokens issued before multi-tenancy carry no tenant: log in again.
+	if err != nil || !token.Valid || claims.TenantID == 0 {
 		return nil, apperr.Unauthorized("refresh token 无效或已过期")
 	}
 
 	user, err := s.repo.FindUserByID(claims.UserID)
+	if err != nil || user.TenantID != claims.TenantID {
+		return nil, apperr.Unauthorized("用户已禁用或不存在")
+	}
+	tenant, err := s.repo.FindTenantByID(claims.TenantID)
 	if err != nil {
 		return nil, apperr.Unauthorized("用户已禁用或不存在")
+	}
+	if tenant.Status != TenantActive {
+		return nil, errTenantDisabled()
 	}
 
 	stores, err := s.repo.FindUserStores(user.ID)
@@ -145,11 +199,12 @@ func (s *Service) RefreshToken(refreshToken string) (*LoginResponse, error) {
 		return nil, apperr.Forbidden("未分配到任何门店")
 	}
 
-	return s.issueLoginTokens(user, stores)
+	return s.issueLoginTokens(tenant, user, stores)
 }
 
-// SwitchStore validates the user has access to the target store and issues new scoped tokens.
-func (s *Service) SwitchStore(userID, storeID int64) (*SwitchStoreResponse, error) {
+// SwitchStore validates the user has access to the target store, which
+// must be in the user's tenant, and issues new scoped tokens.
+func (s *Service) SwitchStore(tenantID, userID, storeID int64) (*SwitchStoreResponse, error) {
 	usr, err := s.repo.FindUserStoreRole(userID, storeID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -158,12 +213,12 @@ func (s *Service) SwitchStore(userID, storeID int64) (*SwitchStoreResponse, erro
 		return nil, apperr.Internal(err)
 	}
 
-	access, err := s.issueAccess(userID, storeID, usr.Role.Code)
+	access, err := s.issueAccess(tenantID, userID, storeID, usr.Role.Code)
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
 
-	refresh, err := s.issueRefresh(userID)
+	refresh, err := s.issueRefresh(tenantID, userID)
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
@@ -194,6 +249,18 @@ func (s *Service) VerifyStoreAccess(userID, storeID int64) (*StoreInfo, error) {
 	}, nil
 }
 
+// TenantActive reports whether the tenant exists and is not disabled.
+func (s *Service) TenantActive(tenantID int64) (bool, error) {
+	t, err := s.repo.FindTenantByID(tenantID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return t.Status == TenantActive, nil
+}
+
 // ParseAccessToken validates and returns access token claims.
 func (s *Service) ParseAccessToken(tokenStr string) (*AccessClaims, error) {
 	claims := &AccessClaims{}
@@ -204,33 +271,36 @@ func (s *Service) ParseAccessToken(tokenStr string) (*AccessClaims, error) {
 			}
 			return []byte(s.accessSecret), nil
 		})
-	if err != nil || !token.Valid {
+	// Tokens issued before multi-tenancy carry no tenant: refresh or log in.
+	if err != nil || !token.Valid || claims.TenantID == 0 {
 		return nil, apperr.Unauthorized("access token 无效或已过期")
 	}
 	return claims, nil
 }
 
-func (s *Service) issueAccess(userID, storeID int64, role string) (string, error) {
+func (s *Service) issueAccess(tenantID, userID, storeID int64, role string) (string, error) {
 	claims := AccessClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(2 * time.Hour)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 		},
-		UserID:  userID,
-		StoreID: storeID,
-		Role:    role,
+		UserID:   userID,
+		TenantID: tenantID,
+		StoreID:  storeID,
+		Role:     role,
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString([]byte(s.accessSecret))
 }
 
-func (s *Service) issueRefresh(userID int64) (string, error) {
+func (s *Service) issueRefresh(tenantID, userID int64) (string, error) {
 	claims := RefreshClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(720 * time.Hour)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 		},
-		UserID: userID,
+		UserID:   userID,
+		TenantID: tenantID,
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString([]byte(s.refreshSecret))

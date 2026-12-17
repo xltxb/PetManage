@@ -66,3 +66,9 @@ func TestHelperConstructors(t *testing.T) {
 		})
 	}
 }
+
+func TestTenantDisabledIsForbidden(t *testing.T) {
+	if got := New(errcode.TenantDisabled).HTTPStatus; got != 403 {
+		t.Fatalf("HTTP status = %d, want 403", got)
+	}
+}

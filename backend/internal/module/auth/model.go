@@ -5,6 +5,7 @@ import "time"
 // User mirrors the users table.
 type User struct {
 	ID               int64      `gorm:"primaryKey" json:"id"`
+	TenantID         int64      `json:"tenant_id"`
 	Username         string     `gorm:"uniqueIndex;size:64" json:"username"`
 	PasswordHash     string     `gorm:"size:255" json:"-"`
 	DisplayName      string     `gorm:"size:64" json:"display_name"`
@@ -20,6 +21,22 @@ type User struct {
 }
 
 func (User) TableName() string { return "users" }
+
+// Tenant status values.
+const (
+	TenantActive   int16 = 1
+	TenantDisabled int16 = 2
+)
+
+// Tenant mirrors the tenants table: one merchant, which owns stores and staff.
+type Tenant struct {
+	ID     int64  `gorm:"primaryKey" json:"id"`
+	Code   string `gorm:"size:32" json:"code"`
+	Name   string `gorm:"size:64" json:"name"`
+	Status int16  `json:"status"`
+}
+
+func (Tenant) TableName() string { return "tenants" }
 
 // Role mirrors the roles table.
 type Role struct {

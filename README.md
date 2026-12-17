@@ -93,6 +93,8 @@ JWT_REFRESH_SECRET=change-me-refresh-secret
 JWT_ACCESS_TTL=2h
 JWT_REFRESH_TTL=720h
 DEFAULT_TIMEZONE=Asia/Shanghai
+# 登录时没填商户编码就用这个商户；不设置时为迁移 000004 建的 default，设为 none 则必须填写
+DEFAULT_TENANT_CODE=default
 ```
 
 生产或共享环境中必须替换 `JWT_ACCESS_SECRET` 和 `JWT_REFRESH_SECRET`。

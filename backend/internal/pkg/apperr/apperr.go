@@ -29,7 +29,7 @@ func HTTPStatusForCode(code int) int {
 	switch code {
 	case errcode.Unauthenticated:
 		return http.StatusUnauthorized
-	case errcode.Forbidden, errcode.StoreForbidden:
+	case errcode.Forbidden, errcode.StoreForbidden, errcode.TenantDisabled:
 		return http.StatusForbidden
 	case errcode.BadRequest:
 		return http.StatusBadRequest

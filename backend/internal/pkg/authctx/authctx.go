@@ -12,6 +12,14 @@ func UserID(c *gin.Context) int64 {
 	return id
 }
 
+// TenantID returns the authenticated user's tenant (merchant) ID, or 0 if
+// absent. Every query must be limited to this tenant.
+func TenantID(c *gin.Context) int64 {
+	v, _ := c.Get("tenant_id")
+	id, _ := v.(int64)
+	return id
+}
+
 // StoreID returns the store the request is scoped to by StoreScope
 // (0 means the super_admin "*" wildcard), or 0 if absent.
 func StoreID(c *gin.Context) int64 {

@@ -19,6 +19,7 @@ func TestSwitchStoreRouteRunsBehindAuth(t *testing.T) {
 	fakeAuth := func(c *gin.Context) {
 		authCalls++
 		c.Set("user_id", int64(1))
+		c.Set("tenant_id", int64(1))
 		c.Next()
 	}
 	noLimit := func(c *gin.Context) { c.Next() }
