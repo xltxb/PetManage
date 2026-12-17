@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Receipt, Search, Star, Wallet } from 'lucide-react'
 import client from '../../api/client'
 import { Avatar, CardHeader, EmptyState, Notice } from '../../components/ui'
-import { errorMessage, idem, numberInput, yuan } from '../../lib/http'
+import { errorMessage, idem, yuan, yuanToCents } from '../../lib/http'
 
 interface Customer {
   id: number
@@ -21,8 +21,9 @@ export default function MemberList() {
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [recharge, setRecharge] = useState({ amount: 50000 as number | '', remark: '储值充值' })
-  const [adjust, setAdjust] = useState({ amount: 0 as number | '', remark: '' })
+  // Amounts are typed in yuan and sent in cents.
+  const [recharge, setRecharge] = useState({ amount: '500', remark: '储值充值' })
+  const [adjust, setAdjust] = useState({ amount: '', remark: '' })
 
   // Read by load() without making it depend on these values.
   const keywordRef = useRef(keyword)
@@ -83,7 +84,12 @@ export default function MemberList() {
   async function doRecharge(e: FormEvent) {
     e.preventDefault()
     if (!selected) return
-    const body = { amount: recharge.amount, remark: recharge.remark.trim() }
+    const amount = yuanToCents(recharge.amount)
+    if (!(amount > 0)) {
+      setError('充值金额必须大于 0')
+      return
+    }
+    const body = { amount, remark: recharge.remark.trim() }
     await runAction(() => client.post(`/customers/${selected.id}/wallet`, body, idem('wallet-recharge')).then(() => undefined))
   }
 
@@ -94,7 +100,12 @@ export default function MemberList() {
       setError('人工调整必须填写原因')
       return
     }
-    const body = { amount: adjust.amount, remark: adjust.remark.trim() }
+    const amount = yuanToCents(adjust.amount)
+    if (!Number.isFinite(amount) || amount === 0) {
+      setError('调整金额不能为 0')
+      return
+    }
+    const body = { amount, remark: adjust.remark.trim() }
     await runAction(() => client.put(`/customers/${selected.id}/wallet`, body, idem('wallet-adjust')).then(() => undefined))
   }
 
@@ -176,8 +187,8 @@ export default function MemberList() {
 
           <form className="kpi-card space-y-3" onSubmit={doRecharge}>
             <CardHeader title="储值充值" sub="Top up" />
-            <label className="label">充值金额（分）
-              <input value={recharge.amount} onChange={(e) => setRecharge((r) => ({ ...r, amount: numberInput(e.target.value) }))} className="field" type="number" min="1" aria-label="充值金额分" required />
+            <label className="label">充值金额（元）
+              <input value={recharge.amount} onChange={(e) => setRecharge((r) => ({ ...r, amount: e.target.value }))} className="field" type="number" min="0.01" step="0.01" aria-label="充值金额（元）" required />
             </label>
             <label className="label">备注
               <input value={recharge.remark} onChange={(e) => setRecharge((r) => ({ ...r, remark: e.target.value }))} className="field" aria-label="充值备注" />
@@ -187,8 +198,8 @@ export default function MemberList() {
 
           <form className="kpi-card space-y-3" onSubmit={doAdjust}>
             <CardHeader title="人工调整" sub="Adjust · 需填写原因" />
-            <label className="label">调整金额（分，可为负数）
-              <input value={adjust.amount} onChange={(e) => setAdjust((a) => ({ ...a, amount: numberInput(e.target.value) }))} className="field" type="number" aria-label="调整金额分" required />
+            <label className="label">调整金额（元，扣减填负数）
+              <input value={adjust.amount} onChange={(e) => setAdjust((a) => ({ ...a, amount: e.target.value }))} className="field" type="number" step="0.01" aria-label="调整金额（元）" required />
             </label>
             <label className="label">调整原因
               <input value={adjust.remark} onChange={(e) => setAdjust((a) => ({ ...a, remark: e.target.value }))} className="field" aria-label="调整原因" required />

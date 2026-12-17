@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { ClipboardPen, PackageMinus, PackagePlus, RefreshCw, TriangleAlert, type LucideIcon } from 'lucide-react'
 import client from '../../api/client'
 import { CardHeader, EmptyState, Notice } from '../../components/ui'
+import { ProductSelect } from '../../components/pickers'
 import { errorMessage, idem, numberInput } from '../../lib/http'
 
 interface InventoryAlert {
@@ -29,6 +30,8 @@ export default function InventoryList() {
   const [error, setError] = useState('')
   const [sale, setSale] = useState({ product_id: 0 as NumField, quantity: 1 as NumField })
   const [purchase, setPurchase] = useState({ product_id: 0 as NumField, quantity: 1 as NumField })
+  // Bumped after each stock change so the product lists show the new stock.
+  const [version, setVersion] = useState(0)
   const [adjust, setAdjust] = useState({ product_id: 0 as NumField, delta: 0 as NumField, remark: '' })
 
   const load = useCallback(async () => {
@@ -53,6 +56,7 @@ export default function InventoryList() {
     setError('')
     try {
       await action()
+      setVersion((v) => v + 1)
       await load()
     } catch (err) {
       setError(errorMessage(err))
@@ -63,16 +67,28 @@ export default function InventoryList() {
 
   async function saleOut(e: FormEvent) {
     e.preventDefault()
+    if (!sale.product_id) {
+      setError('请选择商品')
+      return
+    }
     await runAction(() => client.post('/inventory/sale-out', sale, idem('inventory-sale-out')).then(() => undefined))
   }
 
   async function purchaseIn(e: FormEvent) {
     e.preventDefault()
+    if (!purchase.product_id) {
+      setError('请选择商品')
+      return
+    }
     await runAction(() => client.post('/inventory/purchase-in', purchase, idem('inventory-purchase-in')).then(() => undefined))
   }
 
   async function adjustStock(e: FormEvent) {
     e.preventDefault()
+    if (!adjust.product_id) {
+      setError('请选择商品')
+      return
+    }
     if (!adjust.remark.trim()) {
       setError('库存调整必须填写原因')
       return
@@ -133,8 +149,8 @@ export default function InventoryList() {
         <form className="kpi-card space-y-3" onSubmit={saleOut}>
           <CardHeader title={<FormTitle icon={PackageMinus} tone="coral">销售出库</FormTitle>} sub="Sale out" />
           <label className="label">
-            商品ID
-            <input value={sale.product_id} onChange={(e) => setSale((v) => ({ ...v, product_id: numberInput(e.target.value) }))} className="field" type="number" min="1" required />
+            商品
+            <ProductSelect value={Number(sale.product_id) || 0} reloadKey={version} onChange={(p) => setSale((v) => ({ ...v, product_id: p ? p.product_id : 0 }))} />
           </label>
           <label className="label">
             数量
@@ -146,8 +162,8 @@ export default function InventoryList() {
         <form className="kpi-card space-y-3" onSubmit={purchaseIn}>
           <CardHeader title={<FormTitle icon={PackagePlus} tone="pine">采购入库</FormTitle>} sub="Purchase in" />
           <label className="label">
-            商品ID
-            <input value={purchase.product_id} onChange={(e) => setPurchase((v) => ({ ...v, product_id: numberInput(e.target.value) }))} className="field" type="number" min="1" required />
+            商品
+            <ProductSelect value={Number(purchase.product_id) || 0} reloadKey={version} onChange={(p) => setPurchase((v) => ({ ...v, product_id: p ? p.product_id : 0 }))} />
           </label>
           <label className="label">
             数量
@@ -159,8 +175,8 @@ export default function InventoryList() {
         <form className="kpi-card space-y-3" onSubmit={adjustStock}>
           <CardHeader title={<FormTitle icon={ClipboardPen} tone="honey">库存调整</FormTitle>} sub="Stock take · 需填写原因" />
           <label className="label">
-            商品ID
-            <input value={adjust.product_id} onChange={(e) => setAdjust((v) => ({ ...v, product_id: numberInput(e.target.value) }))} className="field" type="number" min="1" required />
+            商品
+            <ProductSelect value={Number(adjust.product_id) || 0} reloadKey={version} onChange={(p) => setAdjust((v) => ({ ...v, product_id: p ? p.product_id : 0 }))} />
           </label>
           <label className="label">
             调整数

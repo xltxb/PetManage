@@ -20,3 +20,14 @@ export function idem(action: string) {
 export function numberInput(value: string): number | '' {
   return value === '' ? '' : Number(value)
 }
+
+/** A yuan amount typed by staff (e.g. "88" or "12.5") in cents; NaN if not a number. */
+export function yuanToCents(value: string) {
+  const n = Number(value)
+  return value.trim() === '' || !Number.isFinite(n) ? NaN : Math.round(n * 100)
+}
+
+/** Cents as a yuan string for an amount input, without trailing zeros. */
+export function centsToYuanInput(cents: number) {
+  return String(cents / 100)
+}

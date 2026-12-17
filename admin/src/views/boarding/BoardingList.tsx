@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { RefreshCw } from 'lucide-react'
 import client from '../../api/client'
 import { CardHeader, EmptyState, Notice } from '../../components/ui'
-import { errorMessage, idem, numberInput, yuan } from '../../lib/http'
+import { CustomerPicker, PetSelect, RoomSelect, type Customer, type Room } from '../../components/pickers'
+import { centsToYuanInput, errorMessage, idem, yuan, yuanToCents } from '../../lib/http'
 import { formatStoreDate, formatStoreDateTime, storeDate, storeTimestamp } from '../../lib/storeTime'
 import s from './BoardingList.module.css'
 
@@ -21,6 +22,9 @@ interface BoardingOrder {
   nights?: number
   total_amount?: number
   settlement_id?: number
+  customer_name?: string
+  pet_name?: string
+  room_code?: string
 }
 
 interface CareLog {
@@ -38,6 +42,11 @@ const CHECK_OUT_TIME = '18:00'
 const dateLabel = formatStoreDate
 const dateTimeLabel = formatStoreDateTime
 
+function roomTypeLabel(code: string) {
+  const map: Record<string, string> = { small: '小型犬舍', medium: '中型犬舍', large: '大型犬舍', cat: '猫舍', suite: '豪华套间' }
+  return map[code] || code || '-'
+}
+
 function statusLabel(value: string) {
   const map: Record<string, string> = { booked: '已预约', checked_in: '在住', checked_out: '已退房', cancelled: '已取消' }
   return map[value] || value
@@ -54,11 +63,10 @@ function careStatusLabel(value: string) {
 
 function initialForm() {
   return {
-    customer_id: 1 as number | '',
-    pet_id: 1 as number | '',
-    room_id: 1 as number | '',
-    room_type_code: 'small',
-    price_per_night: 8800 as number | '',
+    customer: null as Customer | null,
+    pet_id: 0,
+    room: null as Room | null,
+    price_yuan: '',
     planned_check_in: storeDate(),
     planned_check_out: storeDate({ days: 1 }),
     remark: '',
@@ -74,6 +82,8 @@ export default function BoardingList() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [form, setForm] = useState(initialForm)
+  // Bumped after a check-in or check-out so the room list is refetched.
+  const [roomsVersion, setRoomsVersion] = useState(0)
   const [careForm, setCareForm] = useState({ task: 'feeding', status: 'done', note: '状态正常' })
 
   const load = useCallback(async () => {
@@ -114,26 +124,38 @@ export default function BoardingList() {
 
   async function checkIn(e: FormEvent) {
     e.preventDefault()
-    await runAction(() =>
-      client
-        .post('/boarding-orders/check-in', {
-          customer_id: form.customer_id,
+    const price = yuanToCents(form.price_yuan)
+    const problem = !form.customer ? '请选择会员'
+      : !form.pet_id ? '请选择宠物'
+      : !form.room ? '请选择笼位'
+      : !(price > 0) ? '每晚价格必须大于 0'
+      : form.planned_check_out <= form.planned_check_in ? '离店日期必须晚于入住日期'
+      : ''
+    if (problem) {
+      setError(problem)
+      return
+    }
+    await runAction(async () => {
+      await client.post('/boarding-orders/check-in', {
+          customer_id: form.customer!.id,
           pet_id: form.pet_id,
-          room_id: form.room_id,
-          room_type_code: form.room_type_code,
-          price_per_night: form.price_per_night,
+          room_id: form.room!.id,
+          room_type_code: form.room!.room_type_code,
+          price_per_night: price,
           planned_check_in: storeTimestamp(form.planned_check_in, CHECK_IN_TIME),
           planned_check_out: storeTimestamp(form.planned_check_out, CHECK_OUT_TIME),
           source: 1,
           remark: form.remark.trim(),
         }, idem('boarding-check-in'))
-        .then(() => undefined),
-    )
+      // Start the next check-in fresh, keeping the dates.
+      setForm((f) => ({ ...initialForm(), planned_check_in: f.planned_check_in, planned_check_out: f.planned_check_out }))
+      setRoomsVersion((v) => v + 1)
+    })
   }
 
   async function checkOut(order: BoardingOrder) {
     if (!confirm(`确认办理订单 #${order.id} 退房？`)) return
-    await runAction(() => client.post(`/boarding-orders/${order.id}/check-out`, {}, idem('boarding-check-out')).then(() => undefined))
+    await runAction(() => client.post(`/boarding-orders/${order.id}/check-out`, {}, idem('boarding-check-out')).then(() => setRoomsVersion((v) => v + 1)))
   }
 
   async function loadCareLogs(order: BoardingOrder) {
@@ -196,15 +218,17 @@ export default function BoardingList() {
             <article key={order.id} className="row row-hover items-start text-sm">
               <div className="flex gap-4 min-w-0">
                 <span className="icon-tile tone-honey num h-11 w-11 text-xs font-semibold" title="笼位">
-                  {order.room_id ? `#${order.room_id}` : '—'}
+                  {order.room_code || (order.room_id ? `#${order.room_id}` : '—')}
                 </span>
                 <div className="min-w-0 space-y-1">
                   <div className="flex items-center gap-2">
-                    <span className="font-semibold">{`订单 #${order.id}`}</span>
+                    <span className="font-semibold">{order.pet_name || `宠物 ${order.pet_id}`}</span>
+                    {order.customer_name && <span className="text-xs muted">{order.customer_name}</span>}
+                    <span className="num text-xs text-[var(--color-ink-faint)]">{`订单 #${order.id}`}</span>
                     <span className={`status-badge status-${order.status}`}>{statusLabel(order.status)}</span>
                   </div>
                   <p className="text-xs muted">
-                    {`客户 ${order.customer_id} · 宠物 ${order.pet_id} · 笼位 ${order.room_id || '-'} · ${order.room_type_snapshot || '-'}`}
+                    {`笼位 ${order.room_code || order.room_id || '-'} · ${roomTypeLabel(order.room_type_snapshot)}`}
                   </p>
                   <p className="text-xs muted">
                     {`${dateLabel(order.planned_check_in)} 至 ${dateLabel(order.planned_check_out)} · ¥${yuan(order.price_per_night)}/晚`}
@@ -234,22 +258,25 @@ export default function BoardingList() {
         <div className="space-y-5">
           <form className="kpi-card space-y-3" onSubmit={checkIn}>
             <CardHeader title="办理入住" sub="Check-in" />
+            <div className="label">会员
+              <CustomerPicker value={form.customer} onChange={(c) => setForm((f) => ({ ...f, customer: c, pet_id: 0 }))} />
+            </div>
+            <label className="label">宠物
+              <PetSelect customerId={form.customer?.id ?? null} value={form.pet_id} onChange={(id) => setField('pet_id', id)} />
+            </label>
+            <label className="label">笼位
+              <RoomSelect
+                value={form.room?.id || 0}
+                reloadKey={roomsVersion}
+                // The room type's price is the default; staff can change it.
+                onChange={(room) => setForm((f) => ({ ...f, room, price_yuan: room ? centsToYuanInput(room.price_per_night) : f.price_yuan }))}
+              />
+            </label>
             <div className="form-grid">
-              <label className="label">客户ID<input value={form.customer_id} onChange={(e) => setField('customer_id', numberInput(e.target.value))} className="field" type="number" min="1" required /></label>
-              <label className="label">宠物ID<input value={form.pet_id} onChange={(e) => setField('pet_id', numberInput(e.target.value))} className="field" type="number" min="1" required /></label>
-              <label className="label">笼位ID<input value={form.room_id} onChange={(e) => setField('room_id', numberInput(e.target.value))} className="field" type="number" min="1" required /></label>
-              <label className="label">房型
-                <select value={form.room_type_code} onChange={(e) => setField('room_type_code', e.target.value)} className="field">
-                  <option value="small">小型犬舍</option>
-                  <option value="medium">中型犬舍</option>
-                  <option value="large">大型犬舍</option>
-                  <option value="cat">猫舍</option>
-                </select>
-              </label>
               <label className="label">入住日期<input value={form.planned_check_in} onChange={(e) => setField('planned_check_in', e.target.value)} className="field" type="date" required /></label>
               <label className="label">离店日期<input value={form.planned_check_out} onChange={(e) => setField('planned_check_out', e.target.value)} className="field" type="date" required /></label>
             </div>
-            <label className="label">每晚价格（分）<input value={form.price_per_night} onChange={(e) => setField('price_per_night', numberInput(e.target.value))} className="field" type="number" min="1" required /></label>
+            <label className="label">每晚价格（元）<input value={form.price_yuan} onChange={(e) => setField('price_yuan', e.target.value)} className="field" type="number" min="0.01" step="0.01" placeholder="选择笼位后自动填入" /></label>
             <label className="label">备注<input value={form.remark} onChange={(e) => setField('remark', e.target.value)} className="field" /></label>
             <button className="btn btn-primary btn-block" disabled={saving}>确认入住</button>
           </form>

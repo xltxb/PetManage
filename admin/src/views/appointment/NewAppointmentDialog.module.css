@@ -36,42 +36,6 @@
   color: white;
 }
 
-.results {
-  max-height: 168px;
-  overflow-y: auto;
-  border: 1px solid rgba(35, 30, 24, 0.08);
-  border-radius: 8px;
-}
-
-.resultRow {
-  display: flex;
-  width: 100%;
-  justify-content: space-between;
-  padding: 8px 10px;
-  font-size: 13px;
-  text-align: left;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
-}
-
-.resultRow:last-child {
-  border-bottom: 0;
-}
-
-.chosen {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-radius: 8px;
-  padding: 8px 10px;
-  background: var(--color-canvas);
-  font-size: 14px;
-}
-
-.linkBtn {
-  font-size: 12px;
-  color: var(--color-coral);
-}
-
 .slots {
   display: flex;
   flex-wrap: wrap;
