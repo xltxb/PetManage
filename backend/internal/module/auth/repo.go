@@ -8,7 +8,11 @@ import (
 
 // Repository defines the data access interface for auth.
 type Repository interface {
-	FindUserByUsername(username string) (*User, error)
+	FindTenantByCode(code string) (*Tenant, error)
+	FindTenantByID(id int64) (*Tenant, error)
+	// FindUserByUsername looks the username up within one tenant: usernames
+	// are only unique per tenant.
+	FindUserByUsername(tenantID int64, username string) (*User, error)
 	FindUserByID(id int64) (*User, error)
 	FindUserStores(userID int64) ([]StoreInfo, error)
 	FindUserPermissions(userID int64, storeID int64) ([]string, error)
@@ -26,9 +30,27 @@ func NewRepository(db *gorm.DB) Repository {
 	return &repo{db: db}
 }
 
-func (r *repo) FindUserByUsername(username string) (*User, error) {
+func (r *repo) FindTenantByCode(code string) (*Tenant, error) {
+	var t Tenant
+	err := r.db.Where("code = ? AND deleted_at IS NULL", code).First(&t).Error
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+func (r *repo) FindTenantByID(id int64) (*Tenant, error) {
+	var t Tenant
+	err := r.db.Where("id = ? AND deleted_at IS NULL", id).First(&t).Error
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+func (r *repo) FindUserByUsername(tenantID int64, username string) (*User, error) {
 	var u User
-	err := r.db.Where("username = ? AND status = 1", username).First(&u).Error
+	err := r.db.Where("tenant_id = ? AND username = ? AND status = 1", tenantID, username).First(&u).Error
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +70,8 @@ func (r *repo) FindUserStores(userID int64) ([]StoreInfo, error) {
 	var stores []StoreInfo
 	err := r.db.Table("user_store_roles usr").
 		Select("s.id, s.name, r.code as role").
-		Joins("JOIN stores s ON s.id = usr.store_id AND s.deleted_at IS NULL AND s.status = 1").
+		Joins("JOIN users u ON u.id = usr.user_id").
+		Joins("JOIN stores s ON s.id = usr.store_id AND s.tenant_id = u.tenant_id AND s.deleted_at IS NULL AND s.status = 1").
 		Joins("JOIN roles r ON r.id = usr.role_id").
 		Where("usr.user_id = ?", userID).
 		Scan(&stores).Error
@@ -70,6 +93,7 @@ func (r *repo) FindUserStoreRole(userID, storeID int64) (*UserStoreRole, error) 
 	var usr UserStoreRole
 	err := r.db.Preload("Role").
 		Where("user_id = ? AND store_id = ?", userID, storeID).
+		Where("EXISTS (SELECT 1 FROM users u JOIN stores s ON s.tenant_id = u.tenant_id WHERE u.id = user_store_roles.user_id AND s.id = user_store_roles.store_id)").
 		First(&usr).Error
 	if err != nil {
 		return nil, err

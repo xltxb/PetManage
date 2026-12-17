@@ -8,6 +8,7 @@ const (
 	Unauthenticated = 1001 // Token missing/invalid/expired
 	Forbidden       = 1002 // Insufficient permissions
 	StoreForbidden  = 1003 // Cross-store access denied
+	TenantDisabled  = 1004 // The tenant (merchant) is disabled
 
 	// Client errors (2xxx)
 	BadRequest = 2001 // Request parameter validation failed
@@ -37,6 +38,8 @@ func Message(code int) string {
 		return "无操作权限"
 	case StoreForbidden:
 		return "跨门店访问被拒"
+	case TenantDisabled:
+		return "商户已停用"
 	case BadRequest:
 		return "参数校验失败"
 	case NotFound:

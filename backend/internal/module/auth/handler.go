@@ -4,6 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"pawprint/backend/internal/pkg/apperr"
+	"pawprint/backend/internal/pkg/authctx"
 	"pawprint/backend/internal/pkg/response"
 )
 
@@ -24,7 +25,7 @@ func (h *Handler) Login(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.svc.Login(req.Username, req.Password)
+	resp, err := h.svc.Login(req.TenantCode, req.Username, req.Password)
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -56,13 +57,13 @@ func (h *Handler) SwitchStore(c *gin.Context) {
 		return
 	}
 
-	userID, exists := c.Get("user_id")
-	if !exists {
+	userID, tenantID := authctx.UserID(c), authctx.TenantID(c)
+	if userID == 0 || tenantID == 0 {
 		response.Error(c, apperr.Unauthorized())
 		return
 	}
 
-	resp, err := h.svc.SwitchStore(userID.(int64), req.StoreID)
+	resp, err := h.svc.SwitchStore(tenantID, userID, req.StoreID)
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return

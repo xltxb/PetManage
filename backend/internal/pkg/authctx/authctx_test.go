@@ -22,3 +22,14 @@ func TestUserIDAndStoreID(t *testing.T) {
 		t.Fatal("non-int64 user_id must yield 0")
 	}
 }
+
+func TestTenantID(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	if TenantID(c) != 0 {
+		t.Fatal("empty context should yield 0")
+	}
+	c.Set("tenant_id", int64(4))
+	if TenantID(c) != 4 {
+		t.Fatalf("got %d", TenantID(c))
+	}
+}

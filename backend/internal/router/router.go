@@ -46,13 +46,17 @@ func Setup(db *gorm.DB, cfg *config.Config) *gin.Engine {
 
 	// Auth routes (public)
 	authRepo := auth.NewRepository(db)
-	authSvc := auth.NewService(authRepo, cfg.JWT.AccessSecret, cfg.JWT.RefreshSecret)
+	authSvc := auth.NewService(authRepo, cfg.JWT.AccessSecret, cfg.JWT.RefreshSecret,
+		auth.WithDefaultTenant(cfg.DefaultTenantCode))
 	authHandler := auth.NewHandler(authSvc)
-	auth.RegisterRoutes(v1, authHandler, loginLimit, middleware.AuthRequired(authSvc))
+	authRequired := middleware.AuthRequired(authSvc)
+	tenantScope := middleware.TenantScope(authSvc)
+	auth.RegisterRoutes(v1, authHandler, loginLimit, authRequired, tenantScope)
 
-	// Protected routes (require JWT + store scope)
+	// Protected routes (require JWT + active tenant + store scope)
 	protected := v1.Group("")
-	protected.Use(middleware.AuthRequired(authSvc))
+	protected.Use(authRequired)
+	protected.Use(tenantScope)
 	protected.Use(middleware.StoreScope(authSvc))
 
 	// Notification

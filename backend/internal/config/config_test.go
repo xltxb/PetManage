@@ -71,3 +71,11 @@ func TestDefaultValues(t *testing.T) {
 		t.Errorf("default AppEnv = %q, want dev", cfg.AppEnv)
 	}
 }
+
+func TestDefaultTenantCode(t *testing.T) {
+	for in, want := range map[string]string{"": "default", "none": "", "acme": "acme"} {
+		if got := defaultTenantCode(in); got != want {
+			t.Errorf("defaultTenantCode(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

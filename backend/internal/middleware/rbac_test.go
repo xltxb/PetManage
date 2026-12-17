@@ -16,7 +16,15 @@ import (
 
 type rbacAuthRepo struct{}
 
-func (r rbacAuthRepo) FindUserByUsername(username string) (*auth.User, error) {
+func (r rbacAuthRepo) FindTenantByCode(code string) (*auth.Tenant, error) {
+	return nil, gorm.ErrRecordNotFound
+}
+
+func (r rbacAuthRepo) FindTenantByID(id int64) (*auth.Tenant, error) {
+	return nil, gorm.ErrRecordNotFound
+}
+
+func (r rbacAuthRepo) FindUserByUsername(tenantID int64, username string) (*auth.User, error) {
 	return nil, gorm.ErrRecordNotFound
 }
 

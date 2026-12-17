@@ -57,10 +57,13 @@ func newTestEnv(t *testing.T) *testEnv {
 		Redis:    config.RedisConfig{Addr: "127.0.0.1:1"}, // unused: no Idempotency-Key, no login calls
 		JWT:      config.JWTConfig{AccessSecret: testAccessSecret, RefreshSecret: "integration-refresh-secret-32chars!"},
 		Timezone: "Asia/Shanghai",
+
+		DefaultTenantCode: "default",
 	}
 	claims := auth.AccessClaims{
 		RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
 		UserID:           testAdminID,
+		TenantID:         1, // the default tenant from migration 000004
 		StoreID:          testStoreID,
 		Role:             "super_admin",
 	}
