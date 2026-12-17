@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { Receipt, Search, Star, Wallet } from 'lucide-react'
 import client from '../../api/client'
+import { Avatar, CardHeader, EmptyState, Notice } from '../../components/ui'
 import { errorMessage, idem, numberInput, yuan } from '../../lib/http'
-import s from './MemberList.module.css'
 
 interface Customer {
   id: number
@@ -98,70 +99,101 @@ export default function MemberList() {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h3 className="text-lg font-semibold" style={{ color: 'var(--color-ink)' }}>会员客户</h3>
-        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); load() }}>
-          <input value={keyword} onChange={(e) => setKeyword(e.target.value)} className={`${s.field} ${s.search}`} aria-label="搜索会员" />
-          <button className={s.softBtn}>搜索</button>
+    <div className="space-y-5">
+      <div className="toolbar">
+        <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); load() }}>
+          <span className="relative">
+            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-ink-faint)]" />
+            <input value={keyword} onChange={(e) => setKeyword(e.target.value)} className="field w-64 pl-9" placeholder="姓名或手机号" aria-label="搜索会员" />
+          </span>
+          <button className="btn btn-soft">搜索</button>
         </form>
       </div>
 
-      {error && <p className="text-sm" style={{ color: 'var(--color-berry)' }}>{error}</p>}
+      {error && <Notice kind="error">{error}</Notice>}
 
-      <div className="grid grid-cols-[1.2fr_1fr] gap-4">
+      <div className="grid grid-cols-[1.2fr_1fr] items-start gap-5">
         <div className="kpi-card">
-          <h4 className="text-sm font-semibold mb-3">客户列表</h4>
+          <CardHeader title="客户列表" sub={`Members · ${customers.length} 位`} right={<span className="eyebrow">储值余额</span>} />
           {loading ? (
-            <div className="text-sm" style={{ opacity: 0.55 }}>加载中...</div>
+            <div className="loading">加载中...</div>
           ) : (
-            customers.length === 0 && <div className="text-sm" style={{ opacity: 0.55 }}>暂无客户</div>
+            customers.length === 0 && <EmptyState>暂无客户</EmptyState>
           )}
           {customers.map((c) => (
             <button
               key={c.id}
               type="button"
-              className={`${s.rowBtn}${selected?.id === c.id ? ` ${s.active}` : ''}`}
+              aria-pressed={selected?.id === c.id}
+              className={`row row-hover w-full text-left text-sm ${selected?.id === c.id ? 'bg-[var(--color-coral-50)]' : ''}`}
               onClick={() => selectCustomer(c.id)}
             >
-              <span>
-                <span className="font-medium">{c.name}</span>
-                <span className="ml-2 text-xs" style={{ opacity: 0.55 }}>{c.phone || '无手机号'}</span>
+              <span className="flex items-center gap-3 min-w-0">
+                <Avatar name={c.name} id={c.id} />
+                <span className="min-w-0">
+                  <span className="font-semibold">{c.name}</span>
+                  <span className="ml-2 num text-xs muted">{c.phone || '无手机号'}</span>
+                </span>
               </span>
-              <span className="font-mono">{`¥${yuan(c.wallet_balance)}`}</span>
+              <span className="num">{`¥${yuan(c.wallet_balance)}`}</span>
             </button>
           ))}
         </div>
 
-        <div className="space-y-4">
+        <div className="space-y-5">
           <div className="kpi-card">
-            <h4 className="text-sm font-semibold mb-3">客户详情</h4>
+            <CardHeader title="客户详情" sub="Member profile" />
             {!selected ? (
-              <div className="text-sm" style={{ opacity: 0.55 }}>选择客户查看详情</div>
+              <EmptyState>选择客户查看详情</EmptyState>
             ) : (
-              <div className="grid grid-cols-2 gap-3 text-sm">
-                <p><span className={s.muted}>姓名</span><br />{selected.name}</p>
-                <p><span className={s.muted}>手机号</span><br />{selected.phone || '—'}</p>
-                <p><span className={s.muted}>储值余额</span><br />{`¥${yuan(selected.wallet_balance)}`}</p>
-                <p><span className={s.muted}>积分</span><br />{selected.points_balance}</p>
-                <p><span className={s.muted}>累计消费</span><br />{`¥${yuan(selected.total_spend)}`}</p>
-                <p><span className={s.muted}>等级ID</span><br />{selected.tier_id}</p>
+              <div className="space-y-4">
+                <div className="flex items-center gap-4">
+                  <Avatar name={selected.name} id={selected.id} large />
+                  <div>
+                    <p className="font-serif text-xl font-semibold">{selected.name}</p>
+                    <p className="num text-xs muted">{selected.phone || '—'}</p>
+                  </div>
+                  <span className="ml-auto status-badge status-online">{`等级 ${selected.tier_id}`}</span>
+                </div>
+                <div className="grid grid-cols-3 gap-3">
+                  {[
+                    { label: '储值余额', value: `¥${yuan(selected.wallet_balance)}`, icon: Wallet, color: 'var(--color-coral)' },
+                    { label: '积分', value: String(selected.points_balance), icon: Star, color: 'var(--color-honey)' },
+                    { label: '累计消费', value: `¥${yuan(selected.total_spend)}`, icon: Receipt, color: 'var(--color-pine)' },
+                  ].map((m) => (
+                    <div key={m.label} className="rounded-xl border border-[var(--color-line)] bg-[var(--color-paper)] p-3">
+                      <p className="flex items-center gap-1.5 text-xs muted">
+                        <m.icon size={13} style={{ color: m.color }} />
+                        {m.label}
+                      </p>
+                      <p className="num mt-1 text-[17px] font-semibold">{m.value}</p>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>
 
           <form className="kpi-card space-y-3" onSubmit={doRecharge}>
-            <h4 className="font-semibold">储值充值</h4>
-            <input value={recharge.amount} onChange={(e) => setRecharge((r) => ({ ...r, amount: numberInput(e.target.value) }))} className={s.field} type="number" min="1" aria-label="充值金额分" required />
-            <input value={recharge.remark} onChange={(e) => setRecharge((r) => ({ ...r, remark: e.target.value }))} className={s.field} aria-label="充值备注" />
-            <button disabled={saving || !selected} className={s.primaryBtn}>充值</button>
+            <CardHeader title="储值充值" sub="Top up" />
+            <label className="label">充值金额（分）
+              <input value={recharge.amount} onChange={(e) => setRecharge((r) => ({ ...r, amount: numberInput(e.target.value) }))} className="field" type="number" min="1" aria-label="充值金额分" required />
+            </label>
+            <label className="label">备注
+              <input value={recharge.remark} onChange={(e) => setRecharge((r) => ({ ...r, remark: e.target.value }))} className="field" aria-label="充值备注" />
+            </label>
+            <button disabled={saving || !selected} className="btn btn-primary btn-block">充值</button>
           </form>
 
           <form className="kpi-card space-y-3" onSubmit={doAdjust}>
-            <h4 className="font-semibold">人工调整</h4>
-            <input value={adjust.amount} onChange={(e) => setAdjust((a) => ({ ...a, amount: numberInput(e.target.value) }))} className={s.field} type="number" aria-label="调整金额分" required />
-            <input value={adjust.remark} onChange={(e) => setAdjust((a) => ({ ...a, remark: e.target.value }))} className={s.field} aria-label="调整原因" required />
-            <button disabled={saving || !selected} className={s.primaryBtn}>调整</button>
+            <CardHeader title="人工调整" sub="Adjust · 需填写原因" />
+            <label className="label">调整金额（分，可为负数）
+              <input value={adjust.amount} onChange={(e) => setAdjust((a) => ({ ...a, amount: numberInput(e.target.value) }))} className="field" type="number" aria-label="调整金额分" required />
+            </label>
+            <label className="label">调整原因
+              <input value={adjust.remark} onChange={(e) => setAdjust((a) => ({ ...a, remark: e.target.value }))} className="field" aria-label="调整原因" required />
+            </label>
+            <button disabled={saving || !selected} className="btn btn-soft btn-block">调整</button>
           </form>
         </div>
       </div>

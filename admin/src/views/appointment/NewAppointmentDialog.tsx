@@ -3,6 +3,7 @@ import client from '../../api/client'
 import { errorMessage, idem, yuan } from '../../lib/http'
 import { storeNow, storeTimestamp } from '../../lib/storeTime'
 import { bookableStarts } from './slots'
+import { Notice } from '../../components/ui'
 import s from './NewAppointmentDialog.module.css'
 
 interface Customer { id: number; name: string; phone: string }
@@ -150,14 +151,17 @@ export default function NewAppointmentDialog({ onClose, onCreated }: { onClose: 
   return (
     <div className={s.backdrop} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <form
-        className={`kpi-card space-y-4 ${s.dialog} ${s.root}`}
+        className={`kpi-card space-y-4 ${s.dialog}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-appointment-title"
         onSubmit={submit}
       >
         <div className="flex items-center justify-between">
-          <h3 id="new-appointment-title" className="text-lg font-semibold" style={{ color: 'var(--color-ink)' }}>新建预约</h3>
+          <div>
+            <h3 id="new-appointment-title" className="font-serif text-xl font-semibold text-[var(--color-ink)]">新建预约</h3>
+            <span className="eyebrow">New appointment</span>
+          </div>
           <div className={s.modeSwitch}>
             <button type="button" aria-pressed={mode === 'member'} onClick={() => setMode('member')}>会员</button>
             <button type="button" aria-pressed={mode === 'walkin'} onClick={() => setMode('walkin')}>散客</button>
@@ -179,13 +183,13 @@ export default function NewAppointmentDialog({ onClose, onCreated }: { onClose: 
                     value={keyword}
                     onChange={(e) => setKeyword(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), search())}
-                    className={s.field}
+                    className="field"
                     placeholder="姓名或手机号"
                     aria-label="搜索会员"
                   />
-                  <button type="button" className={s.softBtn} onClick={() => search()}>搜索</button>
+                  <button type="button" className="btn btn-soft" onClick={() => search()}>搜索</button>
                 </div>
-                {searched && results.length === 0 && <div className={s.muted}>没有找到会员</div>}
+                {searched && results.length === 0 && <div className="text-[13px] muted">没有找到会员</div>}
                 {results.length > 0 && (
                   <div className={s.results} role="listbox" aria-label="会员">
                     {results.map((c) => (
@@ -199,49 +203,49 @@ export default function NewAppointmentDialog({ onClose, onCreated }: { onClose: 
               </>
             )}
             {customer && (
-              <label className={s.label}>宠物
+              <label className="label">宠物
                 {pets.length > 0 ? (
-                  <select value={petId} onChange={(e) => setPetId(Number(e.target.value))} className={s.field}>
+                  <select value={petId} onChange={(e) => setPetId(Number(e.target.value))} className="field">
                     {pets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select>
                 ) : (
-                  <span className={s.muted}>该会员还没有宠物档案</span>
+                  <span className="text-[13px] muted">该会员还没有宠物档案</span>
                 )}
               </label>
             )}
           </div>
         ) : (
-          <div className={s.formGrid}>
-            <label className={s.label}>联系人<input value={contactName} onChange={(e) => setContactName(e.target.value)} className={s.field} /></label>
-            <label className={s.label}>电话<input value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} className={s.field} type="tel" /></label>
+          <div className="form-grid">
+            <label className="label">联系人<input value={contactName} onChange={(e) => setContactName(e.target.value)} className="field" /></label>
+            <label className="label">电话<input value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} className="field" type="tel" /></label>
           </div>
         )}
 
-        <div className={s.formGrid}>
-          <label className={s.label}>服务项目
-            <select value={offeringId} onChange={(e) => setOfferingId(Number(e.target.value))} className={s.field}>
+        <div className="form-grid">
+          <label className="label">服务项目
+            <select value={offeringId} onChange={(e) => setOfferingId(Number(e.target.value))} className="field">
               {offerings.map((o) => (
                 <option key={o.id} value={o.id}>{`${o.name} · ¥${yuan(o.price)} · ${o.duration_min}分钟`}</option>
               ))}
             </select>
           </label>
-          <label className={s.label}>工位
-            <select value={stationId} onChange={(e) => setStationId(Number(e.target.value))} className={s.field}>
+          <label className="label">工位
+            <select value={stationId} onChange={(e) => setStationId(Number(e.target.value))} className="field">
               {stations.map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}
             </select>
           </label>
         </div>
 
-        <label className={s.label}>日期
-          <input value={date} min={storeNow().date} onChange={(e) => setDate(e.target.value)} className={s.field} type="date" required />
+        <label className="label">日期
+          <input value={date} min={storeNow().date} onChange={(e) => setDate(e.target.value)} className="field" type="date" required />
         </label>
 
         <div className="space-y-2">
-          <div className={s.label}>开始时间</div>
+          <div className="label">开始时间</div>
           {slots === null ? (
-            <div className={s.muted}>加载可约时段...</div>
+            <div className="text-[13px] muted">加载可约时段...</div>
           ) : starts.length === 0 ? (
-            <div className={s.muted}>当天该工位没有能排下此服务的时段</div>
+            <div className="text-[13px] muted">当天该工位没有能排下此服务的时段</div>
           ) : (
             <div className={s.slots} role="group" aria-label="开始时间">
               {starts.map((t) => (
@@ -251,16 +255,16 @@ export default function NewAppointmentDialog({ onClose, onCreated }: { onClose: 
           )}
         </div>
 
-        <label className={s.label}>备注<input value={remark} onChange={(e) => setRemark(e.target.value)} className={s.field} /></label>
+        <label className="label">备注<input value={remark} onChange={(e) => setRemark(e.target.value)} className="field" /></label>
 
         {offering && chosenStart && (
           <p className={s.summary}>{`${date} ${chosenStart} 开始，约 ${offering.duration_min} 分钟，¥${yuan(offering.price)}`}</p>
         )}
-        {error && <p className="text-sm" style={{ color: 'var(--color-berry)' }}>{error}</p>}
+        {error && <Notice kind="error">{error}</Notice>}
 
         <div className={s.actions}>
-          <button type="button" className={s.softBtn} onClick={onClose}>取消</button>
-          <button className={s.primaryBtn} disabled={saving}>{saving ? '提交中...' : '创建预约'}</button>
+          <button type="button" className="btn btn-soft" onClick={onClose}>取消</button>
+          <button className="btn btn-primary" disabled={saving}>{saving ? '提交中...' : '创建预约'}</button>
         </div>
       </form>
     </div>
