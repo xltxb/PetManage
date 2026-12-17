@@ -145,3 +145,28 @@ func TestHTTPExchanger(t *testing.T) {
 		t.Fatal("bad code accepted")
 	}
 }
+
+func TestTenantBoundBeforeTenantData(t *testing.T) {
+	var bound []int64
+	repo := newFakeRepo()
+	svc := NewService(repo, nil, WithTokenSecret(testSecret), WithIntegrations(fakeIntegrations{}),
+		WithSessionExchanger(&fakeExchanger{openIDs: map[string]string{"c": "o"}}),
+		WithTenantBinder(func(id int64) error { bound = append(bound, id); return nil }))
+	if _, err := svc.Login("wxA", LoginRequest{Code: "c", StoreID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if len(bound) != 1 || bound[0] != 1 || repo.customer == nil {
+		t.Fatalf("bound tenants %v", bound)
+	}
+	// A store of another tenant is refused before anything is bound.
+	bound = nil
+	_, _ = svc.Login("wxA", LoginRequest{Code: "c", StoreID: 2})
+	if len(bound) != 0 {
+		t.Fatalf("bound %v for a refused request", bound)
+	}
+	failing := NewService(newFakeRepo(), nil, WithTokenSecret(testSecret), WithDevLogin(true),
+		WithTenantBinder(func(int64) error { return errors.New("db down") }))
+	if _, err := failing.Login("", LoginRequest{Code: "c", StoreID: 1}); errCode(err) != errcode.InternalError {
+		t.Fatalf("binder failure: %v", err)
+	}
+}

@@ -12,10 +12,18 @@ import (
 
 // Handler processes analytics HTTP requests.
 type Handler struct {
-	svc *Service
+	// svc returns the service for one request: with row-level security
+	// each request has its own database connection (pkg/dbscope).
+	svc func(*gin.Context) *Service
 }
 
+// NewHandler serves every request with the same service (tests).
 func NewHandler(svc *Service) *Handler {
+	return &Handler{svc: func(*gin.Context) *Service { return svc }}
+}
+
+// NewScopedHandler builds the service per request.
+func NewScopedHandler(svc func(*gin.Context) *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
@@ -36,7 +44,7 @@ func (h *Handler) GetReport(c *gin.Context) {
 		end = time.Now()
 	}
 
-	report, err := h.svc.GetReport(authctx.TenantID(c), storeID, start, end)
+	report, err := h.svc(c).GetReport(authctx.TenantID(c), storeID, start, end)
 	if err != nil {
 		if appErr, ok := err.(*apperr.AppError); ok {
 			response.Error(c, appErr)

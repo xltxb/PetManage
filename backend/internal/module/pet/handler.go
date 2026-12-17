@@ -12,10 +12,18 @@ import (
 
 // Handler processes pet HTTP requests.
 type Handler struct {
-	svc *Service
+	// svc returns the service for one request: with row-level security
+	// each request has its own database connection (pkg/dbscope).
+	svc func(*gin.Context) *Service
 }
 
+// NewHandler serves every request with the same service (tests).
 func NewHandler(svc *Service) *Handler {
+	return &Handler{svc: func(*gin.Context) *Service { return svc }}
+}
+
+// NewScopedHandler builds the service per request.
+func NewScopedHandler(svc func(*gin.Context) *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
@@ -26,7 +34,7 @@ func (h *Handler) Create(c *gin.Context) {
 		response.Error(c, apperr.BadRequest("参数校验失败"))
 		return
 	}
-	p, err := h.svc.Create(authctx.TenantID(c), req)
+	p, err := h.svc(c).Create(authctx.TenantID(c), req)
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -37,7 +45,7 @@ func (h *Handler) Create(c *gin.Context) {
 // Get handles GET /api/v1/pets/:id.
 func (h *Handler) Get(c *gin.Context) {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
-	detail, err := h.svc.GetDetail(authctx.TenantID(c), id)
+	detail, err := h.svc(c).GetDetail(authctx.TenantID(c), id)
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -47,7 +55,7 @@ func (h *Handler) Get(c *gin.Context) {
 
 func (h *Handler) Consumption(c *gin.Context) {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
-	rows, err := h.svc.GetConsumptionHistory(authctx.TenantID(c), id)
+	rows, err := h.svc(c).GetConsumptionHistory(authctx.TenantID(c), id)
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -64,7 +72,7 @@ func (h *Handler) AddHealthRecord(c *gin.Context) {
 		return
 	}
 	req.OperatorID = authctx.UserID(c)
-	if err := h.svc.AddHealthRecord(authctx.TenantID(c), petID, req); err != nil {
+	if err := h.svc(c).AddHealthRecord(authctx.TenantID(c), petID, req); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -79,7 +87,7 @@ func (h *Handler) AddWeightRecord(c *gin.Context) {
 		response.Error(c, apperr.BadRequest("参数校验失败"))
 		return
 	}
-	if err := h.svc.AddWeightRecord(authctx.TenantID(c), petID, req.WeightG, req.RecordedAt); err != nil {
+	if err := h.svc(c).AddWeightRecord(authctx.TenantID(c), petID, req.WeightG, req.RecordedAt); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -89,7 +97,7 @@ func (h *Handler) AddWeightRecord(c *gin.Context) {
 // ListByCustomer handles GET /api/v1/customers/:id/pets.
 func (h *Handler) ListByCustomer(c *gin.Context) {
 	customerID, _ := strconv.ParseInt(c.Param("id"), 10, 64)
-	list, err := h.svc.ListByCustomer(authctx.TenantID(c), customerID)
+	list, err := h.svc(c).ListByCustomer(authctx.TenantID(c), customerID)
 	if err != nil {
 		response.Error(c, apperr.Internal(err))
 		return

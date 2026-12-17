@@ -13,10 +13,18 @@ import (
 
 // Handler processes settlement HTTP requests.
 type Handler struct {
-	svc *Service
+	// svc returns the service for one request: with row-level security
+	// each request has its own database connection (pkg/dbscope).
+	svc func(*gin.Context) *Service
 }
 
+// NewHandler serves every request with the same service (tests).
 func NewHandler(svc *Service) *Handler {
+	return &Handler{svc: func(*gin.Context) *Service { return svc }}
+}
+
+// NewScopedHandler builds the service per request.
+func NewScopedHandler(svc func(*gin.Context) *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
@@ -29,7 +37,7 @@ func (h *Handler) Create(c *gin.Context) {
 	}
 	req.StoreID = authctx.StoreID(c)
 
-	s, err := h.svc.Create(authctx.TenantID(c), req)
+	s, err := h.svc(c).Create(authctx.TenantID(c), req)
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -46,7 +54,7 @@ func (h *Handler) Pay(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.Pay(authctx.TenantID(c), id, authctx.StoreID(c), req.Amount, req.Method, authctx.UserID(c)); err != nil {
+	if err := h.svc(c).Pay(authctx.TenantID(c), id, authctx.StoreID(c), req.Amount, req.Method, authctx.UserID(c)); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -62,7 +70,7 @@ func (h *Handler) Refund(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.Refund(authctx.TenantID(c), id, authctx.StoreID(c), authctx.UserID(c), req.Reason); err != nil {
+	if err := h.svc(c).Refund(authctx.TenantID(c), id, authctx.StoreID(c), authctx.UserID(c), req.Reason); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -73,7 +81,7 @@ func (h *Handler) Refund(c *gin.Context) {
 func (h *Handler) Void(c *gin.Context) {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
 
-	if err := h.svc.Void(authctx.TenantID(c), id, authctx.StoreID(c)); err != nil {
+	if err := h.svc(c).Void(authctx.TenantID(c), id, authctx.StoreID(c)); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -85,7 +93,7 @@ func (h *Handler) List(c *gin.Context) {
 	status := c.Query("status")
 	page, pageSize := pagination.Parse(c)
 
-	list, total, err := h.svc.repo.ListByStore(authctx.TenantID(c), authctx.StoreID(c), status, page, pageSize)
+	list, total, err := h.svc(c).repo.ListByStore(authctx.TenantID(c), authctx.StoreID(c), status, page, pageSize)
 	if err != nil {
 		response.Error(c, apperr.Internal(err))
 		return

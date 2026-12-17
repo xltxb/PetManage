@@ -31,6 +31,14 @@ type Service struct {
 	integrations Integrations
 	exchanger    SessionExchanger
 	devLogin     bool
+	bindTenant   func(tenantID int64) error
+}
+
+// WithTenantBinder is called with the request's tenant as soon as it is
+// known, to limit the request's database connection to that tenant
+// (row-level security). Until then the connection sees no tenant's rows.
+func WithTenantBinder(bind func(tenantID int64) error) Option {
+	return func(s *Service) { s.bindTenant = bind }
 }
 
 // Integrations is what the mini-program needs from the integration module.
@@ -112,7 +120,7 @@ func (s *Service) resolveTenant(appID string, storeID int64) (int64, error) {
 		if !s.devLogin {
 			return 0, apperr.BadRequest("缺少小程序 AppID（请求头 X-Wx-AppId）")
 		}
-		return storeTenant, nil
+		return s.bind(storeTenant)
 	}
 	if s.integrations == nil {
 		return 0, apperr.Internal(errors.New("wx: integrations not configured"))
@@ -123,6 +131,15 @@ func (s *Service) resolveTenant(appID string, storeID int64) (int64, error) {
 	}
 	if tenantID != storeTenant {
 		return 0, errStoreNotFound()
+	}
+	return s.bind(tenantID)
+}
+
+func (s *Service) bind(tenantID int64) (int64, error) {
+	if s.bindTenant != nil {
+		if err := s.bindTenant(tenantID); err != nil {
+			return 0, apperr.Internal(err)
+		}
 	}
 	return tenantID, nil
 }

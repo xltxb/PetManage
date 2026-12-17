@@ -13,10 +13,18 @@ import (
 )
 
 type Handler struct {
-	svc *Service
+	// svc returns the service for one request: with row-level security
+	// each request has its own database connection (pkg/dbscope).
+	svc func(*gin.Context) *Service
 }
 
+// NewHandler serves every request with the same service (tests).
 func NewHandler(svc *Service) *Handler {
+	return &Handler{svc: func(*gin.Context) *Service { return svc }}
+}
+
+// NewScopedHandler builds the service per request.
+func NewScopedHandler(svc func(*gin.Context) *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
@@ -27,7 +35,7 @@ func (h *Handler) Login(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.svc.Login(appIDHeader(c), req)
+	resp, err := h.svc(c).Login(appIDHeader(c), req)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -42,7 +50,7 @@ func (h *Handler) ServiceOfferings(c *gin.Context) {
 		return
 	}
 
-	offerings, err := h.svc.ListServiceOfferings(appIDHeader(c), storeID)
+	offerings, err := h.svc(c).ListServiceOfferings(appIDHeader(c), storeID)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -63,7 +71,7 @@ func (h *Handler) CreateAppointment(c *gin.Context) {
 		return
 	}
 
-	appt, err := h.svc.CreateAppointment(appIDHeader(c), who, req)
+	appt, err := h.svc(c).CreateAppointment(appIDHeader(c), who, req)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -88,7 +96,7 @@ func (h *Handler) CancelAppointment(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.CancelAppointment(appIDHeader(c), who, storeID, appointmentID, time.Now().UTC()); err != nil {
+	if err := h.svc(c).CancelAppointment(appIDHeader(c), who, storeID, appointmentID, time.Now().UTC()); err != nil {
 		writeError(c, err)
 		return
 	}
@@ -100,7 +108,7 @@ func (h *Handler) customerFromHeader(c *gin.Context) (CustomerIdentity, error) {
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "bearer") || parts[1] == "" {
 		return CustomerIdentity{}, errors.New("missing customer token")
 	}
-	return h.svc.ParseCustomerToken(parts[1])
+	return h.svc(c).ParseCustomerToken(parts[1])
 }
 
 // appIDHeader is the mini-program's AppID, which names the tenant. The

@@ -14,7 +14,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -36,7 +38,8 @@ const (
 )
 
 type testEnv struct {
-	db     *gorm.DB
+	db     *gorm.DB // fixtures: bypasses row-level security
+	appDB  *gorm.DB // what the router uses
 	router *gin.Engine
 	token  string
 }
@@ -56,9 +59,17 @@ func newTestEnvWith(t *testing.T, adjust func(*config.Config)) *testEnv {
 	if dsn == "" {
 		t.Skip("PAWPRINT_TEST_DSN not set")
 	}
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
+	// The router connects as PAWPRINT_TEST_DSN's role, which row-level
+	// security binds (TestIntegrationRowLevelSecurity insists on that).
+	// Test fixtures are written and checked over a second connection that
+	// bypasses RLS, like a background job would.
+	appDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
 	if err != nil {
 		t.Fatalf("open db: %v", err)
+	}
+	db, err := gorm.Open(postgres.Open(withBypass(dsn)), &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
+	if err != nil {
+		t.Fatalf("open fixture db: %v", err)
 	}
 	gin.SetMode(gin.TestMode)
 	cfg := &config.Config{
@@ -84,7 +95,7 @@ func newTestEnvWith(t *testing.T, adjust func(*config.Config)) *testEnv {
 	if err != nil {
 		t.Fatalf("sign token: %v", err)
 	}
-	return &testEnv{db: db, router: Setup(db, cfg), token: token}
+	return &testEnv{db: db, appDB: appDB, router: Setup(appDB, cfg), token: token}
 }
 
 func (e *testEnv) do(t *testing.T, method, path string, body interface{}) (int, map[string]interface{}) {
@@ -708,4 +719,16 @@ func TestIntegrationFormPickers(t *testing.T) {
 	if o["customer_name"] != customer || o["pet_name"] != pet || o["room_code"] != room {
 		t.Fatalf("order names = %v / %v / %v, want %s / %s / %s", o["customer_name"], o["pet_name"], o["room_code"], customer, pet, room)
 	}
+}
+
+// withBypass adds app.rls_bypass=on to every connection of a DSN.
+func withBypass(dsn string) string {
+	if strings.Contains(dsn, "://") {
+		sep := "?"
+		if strings.Contains(dsn, "?") {
+			sep = "&"
+		}
+		return dsn + sep + "options=" + url.QueryEscape("-c app.rls_bypass=on")
+	}
+	return dsn + " options='-c app.rls_bypass=on'"
 }
