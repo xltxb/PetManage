@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { ClipboardPen, PackageMinus, PackagePlus, RefreshCw, TriangleAlert, type LucideIcon } from 'lucide-react'
 import client from '../../api/client'
+import { CardHeader, EmptyState, Notice } from '../../components/ui'
 import { errorMessage, idem, numberInput } from '../../lib/http'
-import s from './InventoryList.module.css'
 
 interface InventoryAlert {
   product_id: number
@@ -11,6 +12,15 @@ interface InventoryAlert {
 }
 
 type NumField = number | ''
+
+function FormTitle({ icon: Icon, tone, children }: { icon: LucideIcon; tone: 'coral' | 'pine' | 'honey'; children: string }) {
+  return (
+    <span className="flex items-center gap-2.5">
+      <span className={`icon-tile tone-${tone} h-8 w-8`}><Icon size={16} /></span>
+      {children}
+    </span>
+  )
+}
 
 export default function InventoryList() {
   const [alerts, setAlerts] = useState<InventoryAlert[]>([])
@@ -72,74 +82,95 @@ export default function InventoryList() {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h3 className="text-lg font-semibold" style={{ color: 'var(--color-ink)' }}>商品库存</h3>
-        <button onClick={load} className={s.softBtn}>刷新</button>
+    <div className="space-y-5">
+      <div className="toolbar">
+        <span className="text-[13px] muted">库存数量低于安全库存时会出现在预警中</span>
+        <button onClick={load} className="btn btn-soft">
+          <RefreshCw size={15} />
+          刷新
+        </button>
       </div>
 
-      {error && <p className="text-sm" style={{ color: 'var(--color-berry)' }}>{error}</p>}
+      {error && <Notice kind="error">{error}</Notice>}
 
       <div className="kpi-card">
-        <div className="flex items-center justify-between mb-3">
-          <h4 className="text-sm font-semibold">库存预警</h4>
-          {alerts.length > 0 && <span className="status-badge status-alert">{alerts.length}</span>}
-        </div>
+        <CardHeader
+          title={
+            <span className="flex items-center gap-2">
+              库存预警
+              {alerts.length > 0 && <span className="status-badge status-alert">{alerts.length}</span>}
+            </span>
+          }
+          sub="Low stock · 当前库存 / 安全库存"
+        />
         {loading ? (
-          <div className="text-sm" style={{ opacity: 0.55 }}>加载中...</div>
+          <div className="loading">加载中...</div>
         ) : (
-          alerts.length === 0 && <div className="text-sm" style={{ color: 'var(--color-pine)' }}>库存充足</div>
+          alerts.length === 0 && <EmptyState>库存充足</EmptyState>
         )}
-        {alerts.map((item) => (
-          <div key={item.product_id} className="flex items-center justify-between py-2 border-b border-black/5 last:border-0 text-sm">
-            <span>{item.product_name || `商品 #${item.product_id}`}</span>
-            <span className="status-badge status-alert">{`${item.quantity}/${item.safety_stock}`}</span>
-          </div>
-        ))}
+        <div className="grid grid-cols-2 gap-x-8">
+          {alerts.map((item) => (
+            <div key={item.product_id} className="row text-sm">
+              <span className="flex min-w-0 items-center gap-2">
+                <TriangleAlert size={15} className="shrink-0 text-[var(--color-berry)]" />
+                <span className="truncate">{item.product_name || `商品 #${item.product_id}`}</span>
+              </span>
+              <span className="flex items-center gap-3">
+                <span className="h-1.5 w-24 overflow-hidden rounded-full bg-[var(--color-line)]">
+                  <span
+                    className="block h-full rounded-full bg-[var(--color-berry)]"
+                    style={{ width: `${item.safety_stock ? Math.min(100, (item.quantity / item.safety_stock) * 100) : 0}%` }}
+                  />
+                </span>
+                <span className="status-badge status-alert num">{`${item.quantity}/${item.safety_stock}`}</span>
+              </span>
+            </div>
+          ))}
+        </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-3 gap-5">
         <form className="kpi-card space-y-3" onSubmit={saleOut}>
-          <h4 className="font-semibold">销售出库</h4>
-          <label className={s.label}>
+          <CardHeader title={<FormTitle icon={PackageMinus} tone="coral">销售出库</FormTitle>} sub="Sale out" />
+          <label className="label">
             商品ID
-            <input value={sale.product_id} onChange={(e) => setSale((v) => ({ ...v, product_id: numberInput(e.target.value) }))} className={s.field} type="number" min="1" required />
+            <input value={sale.product_id} onChange={(e) => setSale((v) => ({ ...v, product_id: numberInput(e.target.value) }))} className="field" type="number" min="1" required />
           </label>
-          <label className={s.label}>
+          <label className="label">
             数量
-            <input value={sale.quantity} onChange={(e) => setSale((v) => ({ ...v, quantity: numberInput(e.target.value) }))} className={s.field} type="number" min="1" required />
+            <input value={sale.quantity} onChange={(e) => setSale((v) => ({ ...v, quantity: numberInput(e.target.value) }))} className="field" type="number" min="1" required />
           </label>
-          <button disabled={saving} className={s.primaryBtn}>出库</button>
+          <button disabled={saving} className="btn btn-primary btn-block">出库</button>
         </form>
 
         <form className="kpi-card space-y-3" onSubmit={purchaseIn}>
-          <h4 className="font-semibold">采购入库</h4>
-          <label className={s.label}>
+          <CardHeader title={<FormTitle icon={PackagePlus} tone="pine">采购入库</FormTitle>} sub="Purchase in" />
+          <label className="label">
             商品ID
-            <input value={purchase.product_id} onChange={(e) => setPurchase((v) => ({ ...v, product_id: numberInput(e.target.value) }))} className={s.field} type="number" min="1" required />
+            <input value={purchase.product_id} onChange={(e) => setPurchase((v) => ({ ...v, product_id: numberInput(e.target.value) }))} className="field" type="number" min="1" required />
           </label>
-          <label className={s.label}>
+          <label className="label">
             数量
-            <input value={purchase.quantity} onChange={(e) => setPurchase((v) => ({ ...v, quantity: numberInput(e.target.value) }))} className={s.field} type="number" min="1" required />
+            <input value={purchase.quantity} onChange={(e) => setPurchase((v) => ({ ...v, quantity: numberInput(e.target.value) }))} className="field" type="number" min="1" required />
           </label>
-          <button disabled={saving} className={s.primaryBtn}>入库</button>
+          <button disabled={saving} className="btn btn-pine btn-block">入库</button>
         </form>
 
         <form className="kpi-card space-y-3" onSubmit={adjustStock}>
-          <h4 className="font-semibold">库存调整</h4>
-          <label className={s.label}>
+          <CardHeader title={<FormTitle icon={ClipboardPen} tone="honey">库存调整</FormTitle>} sub="Stock take · 需填写原因" />
+          <label className="label">
             商品ID
-            <input value={adjust.product_id} onChange={(e) => setAdjust((v) => ({ ...v, product_id: numberInput(e.target.value) }))} className={s.field} type="number" min="1" required />
+            <input value={adjust.product_id} onChange={(e) => setAdjust((v) => ({ ...v, product_id: numberInput(e.target.value) }))} className="field" type="number" min="1" required />
           </label>
-          <label className={s.label}>
+          <label className="label">
             调整数
-            <input value={adjust.delta} onChange={(e) => setAdjust((v) => ({ ...v, delta: numberInput(e.target.value) }))} className={s.field} type="number" required />
+            <input value={adjust.delta} onChange={(e) => setAdjust((v) => ({ ...v, delta: numberInput(e.target.value) }))} className="field" type="number" required />
           </label>
-          <label className={s.label}>
+          <label className="label">
             原因
-            <input value={adjust.remark} onChange={(e) => setAdjust((v) => ({ ...v, remark: e.target.value }))} className={s.field} required />
+            <input value={adjust.remark} onChange={(e) => setAdjust((v) => ({ ...v, remark: e.target.value }))} className="field" required />
           </label>
-          <button disabled={saving} className={s.primaryBtn}>调整</button>
+          <button disabled={saving} className="btn btn-soft btn-block">调整</button>
         </form>
       </div>
     </div>

@@ -1,18 +1,41 @@
-import { useState } from 'react'
+import { useState, type ComponentType } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router'
+import {
+  CalendarDays, ChartColumn, House, LayoutGrid, LogOut, Package, PawPrint, Settings, Store, Users, Wallet,
+} from 'lucide-react'
 import { useAuthStore } from '../stores/auth'
+import PawMark from '../components/PawMark'
 
-const navItems = [
-  { to: '/', label: '经营概览', icon: '📊' },
-  { to: '/appointments', label: '预约管理', icon: '📅' },
-  { to: '/boarding', label: '寄养业务', icon: '🏠' },
-  { to: '/pets', label: '宠物档案', icon: '🐕' },
-  { to: '/members', label: '会员客户', icon: '👥' },
-  { to: '/inventory', label: '商品库存', icon: '📦' },
-  { to: '/settlements', label: '结算收银', icon: '💰' },
-  { to: '/analytics', label: '数据分析', icon: '📈' },
-  { to: '/settings', label: '系统设置', icon: '⚙️' },
+type Icon = ComponentType<{ size?: number; strokeWidth?: number }>
+interface NavItem { to: string; label: string; sub: string; icon: Icon }
+
+const navGroups: { title: string; items: NavItem[] }[] = [
+  {
+    title: '工作台 · WORKSPACE',
+    items: [
+      { to: '/', label: '经营概览', sub: 'Dashboard · 今日经营', icon: LayoutGrid },
+      { to: '/appointments', label: '预约管理', sub: 'Appointments · 排程 · 到店', icon: CalendarDays },
+      { to: '/boarding', label: '寄养业务', sub: 'Boarding · 入住 · 照护 · 退房', icon: House },
+      { to: '/pets', label: '宠物档案', sub: 'Pets · 档案 · 健康 · 体重', icon: PawPrint },
+      { to: '/members', label: '会员客户', sub: 'Members · 储值 · 积分', icon: Users },
+      { to: '/inventory', label: '商品库存', sub: 'Inventory · 出入库 · 预警', icon: Package },
+    ],
+  },
+  {
+    title: '运营 · OPERATIONS',
+    items: [
+      { to: '/settlements', label: '结算收银', sub: 'Checkout · 收款 · 退款', icon: Wallet },
+      { to: '/analytics', label: '数据分析', sub: 'Analytics · 收入 · 留存', icon: ChartColumn },
+      { to: '/settings', label: '系统设置', sub: 'Settings · 门店参数', icon: Settings },
+    ],
+  },
 ]
+
+const allItems = navGroups.flatMap((g) => g.items)
+
+const roleLabels: Record<string, string> = {
+  super_admin: '超级管理员', store_manager: '店长', front_desk: '前台', staff: '店员', finance: '财务',
+}
 
 export default function AppShell() {
   const location = useLocation()
@@ -23,7 +46,9 @@ export default function AppShell() {
   const logout = useAuthStore((s) => s.logout)
   const [selectedStore, setSelectedStore] = useState(currentStoreId)
 
-  const pageTitle = navItems.find((n) => n.to === location.pathname)?.label || '爪迹'
+  const page = allItems.find((n) => n.to === location.pathname)
+  const storeName = stores.find((s) => s.id === currentStoreId)?.name || '门店'
+  const roleName = roleLabels[currentRole] || currentRole
 
   async function switchStore(storeId: number) {
     setSelectedStore(storeId)
@@ -39,49 +64,71 @@ export default function AppShell() {
   return (
     <div className="flex h-screen">
       {/* Sidebar */}
-      <aside className="w-60 bg-[var(--color-sidebar)] text-[var(--color-canvas)] flex flex-col">
-        <div className="p-5 text-xl font-bold tracking-wide border-b border-white/10">🐾 爪迹 PawPrint</div>
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {navItems.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              // "/" must match exactly, or 经营概览 stays highlighted on every page.
-              end={item.to === '/'}
-              className={({ isActive }) =>
-                'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10 transition-colors' +
-                (isActive ? ' bg-[var(--color-coral)] text-white' : '')
-              }
-            >
-              <span>{item.icon}</span>
-              <span>{item.label}</span>
-            </NavLink>
+      <aside className="w-64 shrink-0 bg-[var(--color-sidebar)] text-[var(--color-canvas)] flex flex-col">
+        <div className="flex items-center gap-3 px-5 pt-6 pb-7">
+          <span className="grid place-items-center w-11 h-11 rounded-xl bg-[var(--color-coral)] text-white shadow-[var(--shadow-coral)]">
+            <PawMark size={24} />
+          </span>
+          <div className="leading-tight">
+            <div className="text-[19px] font-semibold tracking-wide">PawPrint</div>
+            <div className="text-[11px] tracking-[0.3em] text-white/50">爪迹 · 智慧经营</div>
+          </div>
+        </div>
+        <nav className="flex-1 px-4 overflow-y-auto space-y-6" aria-label="主导航">
+          {navGroups.map((group) => (
+            <div key={group.title}>
+              <div className="eyebrow px-3 mb-2 text-white/35">{group.title}</div>
+              <div className="space-y-1">
+                {group.items.map((item) => (
+                  <NavLink key={item.to} to={item.to} end={item.to === '/'} className="nav-item">
+                    <item.icon size={18} strokeWidth={1.75} />
+                    <span>{item.label}</span>
+                  </NavLink>
+                ))}
+              </div>
+            </div>
           ))}
         </nav>
-        <div className="p-3 border-t border-white/10 text-xs text-white/50">{currentRole} · 旗舰店</div>
+        <div className="m-4 flex items-center gap-3 rounded-xl bg-white/5 px-3 py-3">
+          <span className="grid place-items-center w-9 h-9 rounded-lg bg-[var(--color-pine)] text-white">
+            <Store size={17} strokeWidth={2} />
+          </span>
+          <div className="min-w-0 leading-tight">
+            <div className="text-sm font-semibold truncate">{storeName}</div>
+            <div className="text-xs text-white/50">{roleName}</div>
+          </div>
+        </div>
       </aside>
+
       {/* Main */}
-      <main className="flex-1 overflow-y-auto bg-[var(--color-canvas)]">
-        <header className="h-14 bg-[var(--color-surface)] border-b border-black/5 flex items-center justify-between px-6">
-          <h1 className="text-lg font-semibold text-[var(--color-ink)]">{pageTitle}</h1>
+      <main className="flex-1 min-w-0 overflow-y-auto bg-[var(--color-canvas)]">
+        <header className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-[var(--color-line)] bg-[var(--color-surface)]/95 px-8 py-4 backdrop-blur">
+          <div>
+            <h1 className="font-serif text-[22px] font-semibold leading-tight text-[var(--color-ink)]">{page?.label || '爪迹'}</h1>
+            {page && <div className="eyebrow mt-1">{page.sub}</div>}
+          </div>
           <div className="flex items-center gap-3">
-            <select
-              value={selectedStore}
-              onChange={(e) => switchStore(Number(e.target.value))}
-              className="text-sm bg-transparent border rounded px-2 py-1 text-[var(--color-ink)]"
-            >
-              {stores.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-            <button onClick={logout} className="text-sm text-[var(--color-berry)] hover:underline">
+            <label className="sr-only" htmlFor="store-switcher">当前门店</label>
+            <div className="relative">
+              <Store size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-ink-faint)]" />
+              <select
+                id="store-switcher"
+                value={selectedStore}
+                onChange={(e) => switchStore(Number(e.target.value))}
+                className="field w-auto py-1.5 pl-9 pr-8"
+              >
+                {stores.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </select>
+            </div>
+            <button onClick={logout} className="btn btn-soft btn-sm" title="退出登录">
+              <LogOut size={14} />
               退出
             </button>
           </div>
         </header>
-        <div className="p-6">
+        <div className="px-8 py-6">
           <Outlet />
         </div>
       </main>

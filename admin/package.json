@@ -11,8 +11,11 @@
     "test:unit": "node --test \"src/**/*.test.ts\""
   },
   "dependencies": {
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/noto-serif-sc": "^5.3.2",
     "@tailwindcss/vite": "^4.3.0",
     "axios": "^1.16.1",
+    "lucide-react": "^1.93.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router": "^8.5.4",
