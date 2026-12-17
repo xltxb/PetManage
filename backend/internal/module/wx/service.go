@@ -28,7 +28,35 @@ type Service struct {
 	appointments AppointmentCreator
 	settings     SettingsProvider
 	tokenSecret  string
+	integrations Integrations
+	exchanger    SessionExchanger
+	devLogin     bool
 }
+
+// Integrations is what the mini-program needs from the integration module.
+type Integrations interface {
+	TenantByAppID(kind, appID string) (int64, error)
+	Credentials(tenantID int64, kind string) (appID, secret string, ok bool, err error)
+}
+
+// kindWechatMini matches integration.KindWechatMini.
+const kindWechatMini = "wechat_mini"
+
+// WithIntegrations lets the service find a tenant by its mini-program AppID
+// and read the tenant's AppSecret.
+func WithIntegrations(i Integrations) Option {
+	return func(s *Service) { s.integrations = i }
+}
+
+// WithSessionExchanger sets how login codes become openids.
+func WithSessionExchanger(e SessionExchanger) Option {
+	return func(s *Service) { s.exchanger = e }
+}
+
+// WithDevLogin allows, outside production, requests without an AppID (the
+// tenant then comes from the store) and logins for tenants without a
+// configured mini-program (the code is taken as the openid). Never in
+// production: anyone could then log in as any customer.
 
 type SettingsProvider interface {
 	GetAll(tenantID, storeID int64) (map[string]interface{}, error)
@@ -50,6 +78,10 @@ func NewService(repo Repository, appointments AppointmentCreator, opts ...Option
 	return s
 }
 
+func WithDevLogin(allow bool) Option {
+	return func(s *Service) { s.devLogin = allow }
+}
+
 // errStoreNotFound answers for a missing store and for a store of another
 // tenant alike.
 func errStoreNotFound() error { return apperr.NotFound("门店不存在") }
@@ -68,9 +100,37 @@ func (s *Service) storeTenant(storeID int64) (int64, error) {
 	return tenantID, nil
 }
 
-// customerStoreTenant checks that the store belongs to the customer's tenant.
-func (s *Service) customerStoreTenant(who CustomerIdentity, storeID int64) (int64, error) {
-	tenantID, err := s.storeTenant(storeID)
+// resolveTenant finds the tenant of a request: the one whose mini-program
+// AppID it carries, which must also own the store. Without an AppID only
+// development setups fall back to the store's tenant.
+func (s *Service) resolveTenant(appID string, storeID int64) (int64, error) {
+	storeTenant, err := s.storeTenant(storeID)
+	if err != nil {
+		return 0, err
+	}
+	if appID == "" {
+		if !s.devLogin {
+			return 0, apperr.BadRequest("缺少小程序 AppID（请求头 X-Wx-AppId）")
+		}
+		return storeTenant, nil
+	}
+	if s.integrations == nil {
+		return 0, apperr.Internal(errors.New("wx: integrations not configured"))
+	}
+	tenantID, err := s.integrations.TenantByAppID(kindWechatMini, appID)
+	if err != nil {
+		return 0, err
+	}
+	if tenantID != storeTenant {
+		return 0, errStoreNotFound()
+	}
+	return tenantID, nil
+}
+
+// customerStoreTenant resolves the request's tenant and checks it is the
+// customer's own.
+func (s *Service) customerStoreTenant(appID string, who CustomerIdentity, storeID int64) (int64, error) {
+	tenantID, err := s.resolveTenant(appID, storeID)
 	if err != nil {
 		return 0, err
 	}
@@ -80,12 +140,43 @@ func (s *Service) customerStoreTenant(who CustomerIdentity, storeID int64) (int6
 	return tenantID, nil
 }
 
-func (s *Service) MockLogin(req LoginRequest) (*LoginResponse, error) {
-	tenantID, err := s.storeTenant(req.StoreID)
+// openID exchanges the login code with WeChat using the tenant's own
+// AppID and AppSecret.
+func (s *Service) openID(tenantID int64, code string) (string, error) {
+	if s.integrations != nil {
+		appID, secret, ok, err := s.integrations.Credentials(tenantID, kindWechatMini)
+		if err != nil {
+			return "", apperr.Internal(err)
+		}
+		if ok {
+			if s.exchanger == nil {
+				return "", apperr.Internal(errors.New("wx: session exchanger not configured"))
+			}
+			openID, err := s.exchanger.Exchange(appID, secret, code)
+			if err != nil {
+				return "", apperr.Unauthorized("微信登录失败，请重试")
+			}
+			return openID, nil
+		}
+	}
+	if s.devLogin {
+		return code, nil
+	}
+	return "", apperr.BadRequest("商户未配置小程序，无法登录")
+}
+
+// Login signs a mini-program user in: the tenant comes from the AppID, the
+// openid from WeChat. A first login creates the customer.
+func (s *Service) Login(appID string, req LoginRequest) (*LoginResponse, error) {
+	tenantID, err := s.resolveTenant(appID, req.StoreID)
 	if err != nil {
 		return nil, err
 	}
-	customer, err := s.repo.FindCustomerByOpenID(tenantID, req.Code)
+	openID, err := s.openID(tenantID, req.Code)
+	if err != nil {
+		return nil, err
+	}
+	customer, err := s.repo.FindCustomerByOpenID(tenantID, openID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		// customers.tier_id references membership_tiers, so a new customer
 		// needs one of the tenant's tiers.
@@ -97,9 +188,9 @@ func (s *Service) MockLogin(req LoginRequest) (*LoginResponse, error) {
 			TenantID:        tenantID,
 			TierID:          tierID,
 			Name:            "微信顾客",
-			Phone:           wxPhone(req.Code),
+			Phone:           wxPhone(openID),
 			Source:          2,
-			WechatOpenID:    req.Code,
+			WechatOpenID:    openID,
 			RegisterStoreID: &req.StoreID,
 		}
 		if err := s.repo.CreateCustomer(customer); err != nil {
@@ -120,8 +211,8 @@ func (s *Service) MockLogin(req LoginRequest) (*LoginResponse, error) {
 	}, nil
 }
 
-func (s *Service) ListServiceOfferings(storeID int64) ([]ServiceOffering, error) {
-	tenantID, err := s.storeTenant(storeID)
+func (s *Service) ListServiceOfferings(appID string, storeID int64) ([]ServiceOffering, error) {
+	tenantID, err := s.resolveTenant(appID, storeID)
 	if err != nil {
 		return nil, err
 	}
@@ -132,11 +223,11 @@ func (s *Service) ListServiceOfferings(storeID int64) ([]ServiceOffering, error)
 	return offerings, nil
 }
 
-func (s *Service) CreateAppointment(who CustomerIdentity, req CreateAppointmentRequest) (*appointment.Appointment, error) {
+func (s *Service) CreateAppointment(appID string, who CustomerIdentity, req CreateAppointmentRequest) (*appointment.Appointment, error) {
 	if s.appointments == nil {
 		return nil, apperr.Internal(errors.New("appointment service not configured"))
 	}
-	tenantID, err := s.customerStoreTenant(who, req.StoreID)
+	tenantID, err := s.customerStoreTenant(appID, who, req.StoreID)
 	if err != nil {
 		return nil, err
 	}
@@ -180,12 +271,12 @@ func (s *Service) CreateAppointment(who CustomerIdentity, req CreateAppointmentR
 	})
 }
 
-func (s *Service) CancelAppointment(who CustomerIdentity, storeID, appointmentID int64, now time.Time) error {
+func (s *Service) CancelAppointment(appID string, who CustomerIdentity, storeID, appointmentID int64, now time.Time) error {
 	manager, ok := s.appointments.(appointmentManager)
 	if !ok {
 		return apperr.Internal(errors.New("appointment cancellation service not configured"))
 	}
-	tenantID, err := s.customerStoreTenant(who, storeID)
+	tenantID, err := s.customerStoreTenant(appID, who, storeID)
 	if err != nil {
 		return err
 	}

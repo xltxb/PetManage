@@ -1,6 +1,7 @@
 package router
 
 import (
+	"log/slog"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -14,6 +15,7 @@ import (
 	"pawprint/backend/internal/module/auth"
 	"pawprint/backend/internal/module/boarding"
 	"pawprint/backend/internal/module/dashboard"
+	"pawprint/backend/internal/module/integration"
 	"pawprint/backend/internal/module/inventory"
 	"pawprint/backend/internal/module/member"
 	"pawprint/backend/internal/module/notification"
@@ -21,6 +23,7 @@ import (
 	"pawprint/backend/internal/module/setting"
 	"pawprint/backend/internal/module/settlement"
 	"pawprint/backend/internal/module/wx"
+	"pawprint/backend/internal/pkg/secretbox"
 )
 
 func Setup(db *gorm.DB, cfg *config.Config) *gin.Engine {
@@ -59,10 +62,22 @@ func Setup(db *gorm.DB, cfg *config.Config) *gin.Engine {
 	protected.Use(tenantScope)
 	protected.Use(middleware.StoreScope(authSvc))
 
+	// Tenants' own WeChat / SMS credentials (encrypted).
+	box, err := secretbox.New(cfg.TenantSecretKey)
+	if err != nil {
+		// config.Load validates the key; a hand-built config may not have.
+		slog.Error("TENANT_SECRET_KEY unusable; tenant secrets cannot be stored", "error", err)
+		box = &secretbox.Box{}
+	}
+	integrationSvc := integration.NewService(integration.NewRepository(db), box)
+	integration.RegisterRoutes(protected, integration.NewHandler(integrationSvc), authSvc)
+	importEnvCredentials(cfg, integrationSvc)
+
 	// Notification
 	notifRepo := notification.NewRepository(db)
 	notifSvc := notification.NewService(notifRepo)
 	notifSvc.SetFeatureFlags(cfg.FeatureSMSEnabled, cfg.FeatureWechatEnabled)
+	notifSvc.SetChannelConfig(integrationSvc)
 	notifHandler := notification.NewHandler(notifSvc)
 	notification.RegisterRoutes(protected, notifHandler, authSvc, idem)
 
@@ -90,6 +105,11 @@ func Setup(db *gorm.DB, cfg *config.Config) *gin.Engine {
 		wx.WithSettings(settingSvc),
 		// Separate key from staff tokens so the two can never be swapped.
 		wx.WithTokenSecret(cfg.JWT.AccessSecret+"|wx-customer"),
+		// The tenant comes from the mini-program's AppID; the openid from
+		// WeChat, with the tenant's own AppSecret.
+		wx.WithIntegrations(integrationSvc),
+		wx.WithSessionExchanger(wx.NewHTTPExchanger(cfg.WechatAPIBase)),
+		wx.WithDevLogin(!cfg.IsProd()),
 	)
 	wxHandler := wx.NewHandler(wxSvc)
 	wx.RegisterRoutes(v1, wxHandler, idem, loginLimit)
@@ -165,6 +185,23 @@ func Setup(db *gorm.DB, cfg *config.Config) *gin.Engine {
 	analytics.RegisterRoutes(protected, analyticsHandler, authSvc)
 
 	return r
+}
+
+// importEnvCredentials copies the old single-merchant WECHAT_* / SMS_*
+// environment variables into the default tenant, once.
+func importEnvCredentials(cfg *config.Config, svc *integration.Service) {
+	done, err := svc.ImportFromEnv(cfg.DefaultTenantCode, []integration.EnvCredentials{
+		{Kind: integration.KindWechatMini, AppID: cfg.EnvWechatMiniAppID, Secret: cfg.EnvWechatMiniSecret},
+		{Kind: integration.KindWechatMp, AppID: cfg.EnvWechatMpAppID, Secret: cfg.EnvWechatMpSecret},
+		{Kind: integration.KindSMS, AppID: cfg.EnvSMSAccessKey, Secret: cfg.EnvSMSSecret,
+			Extra: map[string]string{"provider": cfg.EnvSMSProvider, "sign": cfg.EnvSMSSign}},
+	})
+	if err != nil {
+		slog.Warn("credentials from the environment not imported", "error", err)
+	}
+	if len(done) > 0 {
+		slog.Info("credentials imported from the environment into the default tenant", "kinds", done, "tenant", cfg.DefaultTenantCode)
+	}
 }
 
 func healthCheck(db *gorm.DB) gin.HandlerFunc {

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"time"
+
+	"pawprint/backend/internal/pkg/secretbox"
 )
 
 // Config holds all application configuration.
@@ -19,6 +21,18 @@ type Config struct {
 	// single-merchant installation keeps working without tenant codes.
 	// Set DEFAULT_TENANT_CODE to "none" to make every login name its tenant.
 	DefaultTenantCode string
+
+	// TenantSecretKey (TENANT_SECRET_KEY) encrypts tenants' WeChat and SMS
+	// secrets: 32 bytes in base64 or hex.
+	TenantSecretKey string
+	// WechatAPIBase is WeChat's API server (WECHAT_API_BASE, for tests).
+	WechatAPIBase string
+	// Env* are the old single-merchant credentials; at startup they are
+	// copied into the default tenant once, if it has none yet.
+	EnvWechatMiniAppID, EnvWechatMiniSecret string
+	EnvWechatMpAppID, EnvWechatMpSecret     string
+	EnvSMSProvider, EnvSMSAccessKey         string
+	EnvSMSSecret, EnvSMSSign                string
 
 	FeatureSMSEnabled    bool
 	FeatureWechatEnabled bool
@@ -58,6 +72,17 @@ func Load(configPath string) (*Config, error) {
 		Timezone: getEnv("DEFAULT_TIMEZONE", "Asia/Shanghai"),
 
 		DefaultTenantCode: defaultTenantCode(os.Getenv("DEFAULT_TENANT_CODE")),
+		TenantSecretKey:   os.Getenv("TENANT_SECRET_KEY"),
+		WechatAPIBase:     getEnv("WECHAT_API_BASE", "https://api.weixin.qq.com"),
+
+		EnvWechatMiniAppID:  os.Getenv("WECHAT_MINI_APPID"),
+		EnvWechatMiniSecret: os.Getenv("WECHAT_MINI_SECRET"),
+		EnvWechatMpAppID:    os.Getenv("WECHAT_MP_APPID"),
+		EnvWechatMpSecret:   os.Getenv("WECHAT_MP_SECRET"),
+		EnvSMSProvider:      os.Getenv("SMS_PROVIDER"),
+		EnvSMSAccessKey:     os.Getenv("SMS_ACCESS_KEY"),
+		EnvSMSSecret:        os.Getenv("SMS_SECRET"),
+		EnvSMSSign:          os.Getenv("SMS_SIGN"),
 
 		FeatureSMSEnabled:    getEnvBool("FEATURE_SMS_ENABLED", false),
 		FeatureWechatEnabled: getEnvBool("FEATURE_WECHAT_ENABLED", false),
@@ -105,7 +130,17 @@ func (c *Config) validate() error {
 	if c.Redis.Addr == "" {
 		return fmt.Errorf("REDIS_ADDR is required")
 	}
+	if _, err := secretbox.New(c.TenantSecretKey); err != nil {
+		return err
+	}
 	return nil
+}
+
+// IsProd reports a production environment (APP_ENV prod or production).
+// Production refuses mini-program requests without an AppID and logins
+// that skip WeChat.
+func (c *Config) IsProd() bool {
+	return c.AppEnv == "prod" || c.AppEnv == "production"
 }
 
 func getEnv(key, defaultVal string) string {

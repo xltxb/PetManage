@@ -280,3 +280,37 @@ func TestTemplateRendering(t *testing.T) {
 		t.Errorf("RenderTemplate = %q, want %q", result, expected)
 	}
 }
+
+type fakeChannels map[int64]map[string]bool
+
+func (f fakeChannels) Configured(tenantID int64, kind string) bool { return f[tenantID][kind] }
+
+func TestChannelNeedsTenantsOwnAccount(t *testing.T) {
+	repo := newMockRepo()
+	svc := NewService(repo)
+	svc.SetFeatureFlags(true, true)
+	svc.SetChannelConfig(fakeChannels{1: {"sms": true}})
+
+	for _, req := range []SendRequest{
+		{TenantID: 1, TemplateCode: "x", Channel: ChannelSMS},      // configured: sent
+		{TenantID: 1, TemplateCode: "x", Channel: ChannelWechatMp}, // not configured: skipped
+		{TenantID: 2, TemplateCode: "x", Channel: ChannelSMS},      // another tenant's account doesn't count
+		{TenantID: 2, TemplateCode: "x", Channel: ChannelInApp},    // in-app needs no account
+	} {
+		if err := svc.Send(req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{StatusSent, StatusSkipped, StatusSkipped, StatusSent}
+	for i, log := range repo.logs {
+		if log.Status != want[i] {
+			t.Errorf("send %d (%s tenant %d): status %q, want %q", i, log.Channel, log.TenantID, log.Status, want[i])
+		}
+	}
+
+	svc.SetFeatureFlags(false, false)
+	_ = svc.Send(SendRequest{TenantID: 1, TemplateCode: "x", Channel: ChannelSMS})
+	if got := repo.logs[len(repo.logs)-1].Status; got != StatusSkipped {
+		t.Fatalf("SMS with the feature flag off: %q, want skipped", got)
+	}
+}

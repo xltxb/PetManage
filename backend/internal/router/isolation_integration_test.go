@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -78,6 +79,8 @@ var isolationCases = map[string]isolationCase{
 	"GET /api/v1/settings":                       {path: "/api/v1/settings", kind: "read"},
 	"GET /api/v1/settings/:key":                  {path: "/api/v1/settings/isolation.marker", kind: "deny-or-empty"},
 	"PUT /api/v1/settings/:key":                  {path: "/api/v1/settings/isolation.marker", kind: "own", body: map[string]interface{}{"value": "乙方自己的值"}},
+	"GET /api/v1/integrations":                   {path: "/api/v1/integrations", kind: "read"},
+	"PUT /api/v1/integrations/:kind":             {path: "/api/v1/integrations/wechat_mini", kind: "own", body: map[string]interface{}{"app_id": "{ownAppID}", "secret": "attacker-secret"}},
 	"GET /api/v1/settlements":                    {path: "/api/v1/settlements?page=1&page_size=100", kind: "read"},
 	"POST /api/v1/settlements":                   {path: "/api/v1/settlements", kind: "deny", body: map[string]interface{}{"customer_id": "{customer}", "biz_type": "retail", "items": []interface{}{map[string]interface{}{"source_type": "product", "source_id": "{product}", "name": "x", "unit_price": 1000, "quantity": 1}}}},
 	"POST /api/v1/settlements/:id/pay":           {path: "/api/v1/settlements/{settlement}/pay", kind: "deny", body: map[string]interface{}{"method": "cash", "amount": 1000}},
@@ -94,7 +97,7 @@ func skipIsolationRoute(path string) bool {
 }
 
 func (v victimIDs) fill(s string) string {
-	r := strings.NewReplacer(
+	r := strings.NewReplacer("{ownAppID}", fmt.Sprintf("wxB%d", v.customer),
 		"{customer}", fmt.Sprint(v.customer), "{pet}", fmt.Sprint(v.pet),
 		"{product}", fmt.Sprint(v.product), "{station}", fmt.Sprint(v.station),
 		"{room}", fmt.Sprint(v.room), "{appt}", fmt.Sprint(v.appt),
@@ -102,7 +105,7 @@ func (v victimIDs) fill(s string) string {
 	return r.Replace(s)
 }
 
-// fillBody replaces placeholders; a value that is exactly a placeholder
+// fillBody replaces placeholders; a value that is exactly an ID placeholder
 // becomes a number.
 func (v victimIDs) fillBody(in interface{}) interface{} {
 	switch x := in.(type) {
@@ -120,9 +123,11 @@ func (v victimIDs) fillBody(in interface{}) interface{} {
 		return out
 	case string:
 		if strings.HasPrefix(x, "{") && strings.HasSuffix(x, "}") {
-			var n int64
-			fmt.Sscan(v.fill(x), &n)
-			return n
+			filled := v.fill(x)
+			if n, err := strconv.ParseInt(filled, 10, 64); err == nil {
+				return n
+			}
+			return filled
 		}
 		return x
 	}
@@ -167,6 +172,12 @@ func setupVictim(t *testing.T, e *testEnv) victimIDs {
 		"customer_id": v.customer, "biz_type": "retail",
 		"items": []map[string]interface{}{{"source_type": "product", "source_id": v.product, "name": "x", "unit_price": 1000, "quantity": 1}},
 	})
+	// The official-account kind, so that mini-program logins at the default
+	// tenant's stores (other tests) are not affected.
+	if code, resp := e.do(t, http.MethodPut, "/api/v1/integrations/wechat_mp",
+		map[string]interface{}{"app_id": "wx" + victimMarker, "secret": "victim-secret"}); code != http.StatusOK {
+		t.Fatalf("victim integration: %d %v", code, resp)
+	}
 	e.do(t, http.MethodPost, fmt.Sprintf("/api/v1/pets/%d/health", v.pet),
 		map[string]interface{}{"type": "vaccine", "title": victimMarker + "疫苗", "performed_at": "2029-12-01"})
 	return v
@@ -185,10 +196,11 @@ func victimSnapshot(t *testing.T, e *testEnv, v victimIDs) string {
 		`SELECT row_to_json(x)::text FROM boarding_orders x WHERE id = ?`,
 		`SELECT row_to_json(x)::text FROM boarding_rooms x WHERE id = ?`,
 		`SELECT row_to_json(x)::text FROM settlements x WHERE id = ?`,
+		`SELECT row_to_json(x)::text FROM tenant_integrations x WHERE tenant_id = 1 AND kind = 'wechat_mp' AND ? > 0`,
 		`SELECT value::text FROM system_settings WHERE tenant_id = 1 AND store_id IS NULL AND key = 'isolation.marker' AND ? > 0`,
 	} {
 		ids := map[string]int64{"customers": v.customer, "pets": v.pet, "products": v.product, "inventory": v.product,
-			"appointments": v.appt, "boarding_orders": v.boarding, "boarding_rooms": v.room, "settlements": v.settlement, "system_settings": 1}
+			"appointments": v.appt, "boarding_orders": v.boarding, "boarding_rooms": v.room, "settlements": v.settlement, "system_settings": 1, "tenant_integrations": 1}
 		var arg int64
 		for table, id := range ids {
 			if strings.Contains(q, " "+table+" ") {
