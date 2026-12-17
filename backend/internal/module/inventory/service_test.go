@@ -46,6 +46,7 @@ func (m *mockRepo) CreateTransaction(tx *StockTransaction) error {
 }
 func (m *mockRepo) CheckSafetyStock(storeID int64) ([]InventoryAlert, error) { return nil, nil }
 func (m *mockRepo) WithTx(fn func(Repository) error) error                   { return fn(m) }
+func (m *mockRepo) ListStock(storeID int64) ([]ProductStock, error)          { return nil, nil }
 
 type fakeNotifier struct {
 	sent []notification.SendRequest

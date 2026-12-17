@@ -13,6 +13,7 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, authSvc *auth.Service, idem 
 	{
 		boarding.GET("", middleware.RequirePermission(authSvc, "boarding:view"), h.List)
 		boarding.POST("/check-in", middleware.RequirePermission(authSvc, "boarding:checkin"), idem, h.CheckIn)
+		boarding.GET("/rooms", middleware.RequirePermission(authSvc, "boarding:view"), h.Rooms)
 		boarding.GET("/:id", middleware.RequirePermission(authSvc, "boarding:view"), h.Get)
 		boarding.POST("/:id/check-out", middleware.RequirePermission(authSvc, "boarding:checkout"), idem, h.CheckOut)
 		boarding.POST("/:id/cancel", middleware.RequirePermission(authSvc, "boarding:checkout"), idem, h.Cancel)

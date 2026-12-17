@@ -316,8 +316,54 @@ func (s *Service) GetOrder(id, storeID int64) (*BoardingOrder, error) {
 }
 
 // ListOrders returns paginated boarding orders for a store.
-func (s *Service) ListOrders(storeID int64, status string, page, pageSize int) ([]BoardingOrder, int64, error) {
-	return s.repo.ListOrders(storeID, status, page, pageSize)
+func (s *Service) ListOrders(storeID int64, status string, page, pageSize int) ([]BoardingOrderView, int64, error) {
+	orders, total, err := s.repo.ListOrders(storeID, status, page, pageSize)
+	if err != nil {
+		return nil, 0, apperr.Internal(err)
+	}
+
+	// One query per kind of name rather than per order.
+	var customerIDs, petIDs, roomIDs []int64
+	for _, o := range orders {
+		customerIDs = append(customerIDs, o.CustomerID)
+		petIDs = append(petIDs, o.PetID)
+		if o.RoomID != nil {
+			roomIDs = append(roomIDs, *o.RoomID)
+		}
+	}
+	customers, err := s.repo.CustomerNames(customerIDs)
+	if err != nil {
+		return nil, 0, apperr.Internal(err)
+	}
+	pets, err := s.repo.PetNames(petIDs)
+	if err != nil {
+		return nil, 0, apperr.Internal(err)
+	}
+	rooms, err := s.repo.RoomCodes(roomIDs)
+	if err != nil {
+		return nil, 0, apperr.Internal(err)
+	}
+
+	views := make([]BoardingOrderView, len(orders))
+	for i, o := range orders {
+		views[i] = BoardingOrderView{BoardingOrder: o, CustomerName: customers[o.CustomerID], PetName: pets[o.PetID]}
+		if o.RoomID != nil {
+			views[i].RoomCode = rooms[*o.RoomID]
+		}
+	}
+	return views, total, nil
+}
+
+// ListRooms returns the store's rooms for the check-in form.
+func (s *Service) ListRooms(storeID int64) ([]RoomOption, error) {
+	rooms, err := s.repo.ListRooms(storeID)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	if rooms == nil {
+		rooms = []RoomOption{}
+	}
+	return rooms, nil
 }
 
 // GetCareLogs returns today's care logs for an order in storeID.

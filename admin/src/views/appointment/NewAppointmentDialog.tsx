@@ -1,13 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import client from '../../api/client'
 import { errorMessage, idem, yuan } from '../../lib/http'
 import { storeNow, storeTimestamp } from '../../lib/storeTime'
 import { bookableStarts } from './slots'
 import { Notice } from '../../components/ui'
+import { CustomerPicker, PetSelect, type Customer } from '../../components/pickers'
 import s from './NewAppointmentDialog.module.css'
 
-interface Customer { id: number; name: string; phone: string }
-interface Pet { id: number; name: string }
 interface Offering { id: number; name: string; price: number; duration_min: number }
 interface Station { id: number; name: string; type: string }
 
@@ -15,11 +14,7 @@ type Mode = 'member' | 'walkin'
 
 export default function NewAppointmentDialog({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
   const [mode, setMode] = useState<Mode>('member')
-  const [keyword, setKeyword] = useState('')
-  const [results, setResults] = useState<Customer[]>([])
-  const [searched, setSearched] = useState(false)
   const [customer, setCustomer] = useState<Customer | null>(null)
-  const [pets, setPets] = useState<Pet[]>([])
   const [petId, setPetId] = useState(0)
   const [contactName, setContactName] = useState('')
   const [contactPhone, setContactPhone] = useState('')
@@ -33,11 +28,9 @@ export default function NewAppointmentDialog({ onClose, onCreated }: { onClose: 
   const [remark, setRemark] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
-  const firstField = useRef<HTMLInputElement>(null)
 
   // Choices for the form.
   useEffect(() => {
-    firstField.current?.focus()
     Promise.all([client.get('/appointments/service-offerings'), client.get('/appointments/stations')])
       .then(([o, st]) => {
         const list: Offering[] = o.data.data || []
@@ -77,35 +70,8 @@ export default function NewAppointmentDialog({ onClose, onCreated }: { onClose: 
   // A start that no longer fits (other service or day) is dropped.
   const chosenStart = starts.includes(start) ? start : ''
 
-  async function search(e?: FormEvent) {
-    e?.preventDefault()
-    setError('')
-    try {
-      const { data } = await client.get('/customers', { params: { keyword: keyword.trim() || undefined, page: 1, page_size: 10 } })
-      setResults(data.data?.list || [])
-      setSearched(true)
-    } catch (err) {
-      setError(errorMessage(err))
-    }
-  }
-
-  async function chooseCustomer(c: Customer) {
-    setCustomer(c)
-    setPets([])
-    setPetId(0)
-    try {
-      const { data } = await client.get(`/customers/${c.id}/pets`)
-      const list: Pet[] = data.data || []
-      setPets(list)
-      setPetId(list[0]?.id || 0)
-    } catch (err) {
-      setError(errorMessage(err))
-    }
-  }
-
   function validate() {
     if (mode === 'member' && !customer) return '请选择会员'
-    if (mode === 'member' && pets.length > 0 && !petId) return '请选择宠物'
     if (mode === 'walkin' && (!contactName.trim() || !contactPhone.trim())) return '散客需填写联系人和电话'
     if (!offering) return '请选择服务项目'
     if (!stationId) return '请选择工位'
@@ -170,47 +136,10 @@ export default function NewAppointmentDialog({ onClose, onCreated }: { onClose: 
 
         {mode === 'member' ? (
           <div className="space-y-3">
-            {customer ? (
-              <div className={s.chosen}>
-                <span>{`${customer.name} · ${customer.phone || '无手机号'}`}</span>
-                <button type="button" className={s.linkBtn} onClick={() => { setCustomer(null); setPets([]); setPetId(0) }}>更换</button>
-              </div>
-            ) : (
-              <>
-                <div className="flex gap-2">
-                  <input
-                    ref={firstField}
-                    value={keyword}
-                    onChange={(e) => setKeyword(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), search())}
-                    className="field"
-                    placeholder="姓名或手机号"
-                    aria-label="搜索会员"
-                  />
-                  <button type="button" className="btn btn-soft" onClick={() => search()}>搜索</button>
-                </div>
-                {searched && results.length === 0 && <div className="text-[13px] muted">没有找到会员</div>}
-                {results.length > 0 && (
-                  <div className={s.results} role="listbox" aria-label="会员">
-                    {results.map((c) => (
-                      <button key={c.id} type="button" role="option" aria-selected={false} className={s.resultRow} onClick={() => chooseCustomer(c)}>
-                        <span>{c.name}</span>
-                        <span style={{ opacity: 0.55 }}>{c.phone || '无手机号'}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </>
-            )}
+            <CustomerPicker value={customer} onChange={setCustomer} autoFocus />
             {customer && (
               <label className="label">宠物
-                {pets.length > 0 ? (
-                  <select value={petId} onChange={(e) => setPetId(Number(e.target.value))} className="field">
-                    {pets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                  </select>
-                ) : (
-                  <span className="text-[13px] muted">该会员还没有宠物档案</span>
-                )}
+                <PetSelect customerId={customer.id} value={petId} onChange={setPetId} />
               </label>
             )}
           </div>

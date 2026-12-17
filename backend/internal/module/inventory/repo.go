@@ -13,6 +13,8 @@ type Repository interface {
 	CreateTransaction(tx *StockTransaction) error
 	CheckSafetyStock(storeID int64) ([]InventoryAlert, error)
 	WithTx(fn func(Repository) error) error
+	// ListStock returns the store's stocked products with name and price.
+	ListStock(storeID int64) ([]ProductStock, error)
 }
 
 type repo struct {
@@ -21,6 +23,17 @@ type repo struct {
 
 func NewRepository(db *gorm.DB) Repository {
 	return &repo{db: db}
+}
+
+func (r *repo) ListStock(storeID int64) ([]ProductStock, error) {
+	var list []ProductStock
+	err := r.db.Table("inventory i").
+		Select("p.id AS product_id, p.name, COALESCE(p.sku, '') AS sku, COALESCE(p.unit, '') AS unit, COALESCE(p.spec, '') AS spec, p.price, i.quantity, i.safety_stock").
+		Joins("JOIN products p ON p.id = i.product_id AND p.deleted_at IS NULL AND p.status = 1").
+		Where("i.store_id = ?", storeID).
+		Order("p.name").
+		Scan(&list).Error
+	return list, err
 }
 
 func (r *repo) GetInventory(storeID, productID int64) (*InventoryItem, error) {

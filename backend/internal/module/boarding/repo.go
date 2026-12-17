@@ -23,6 +23,12 @@ type Repository interface {
 	FindCareLogs(orderID int64, date time.Time) ([]CareLog, error)
 	ListOrders(storeID int64, status string, page, pageSize int) ([]BoardingOrder, int64, error)
 	WithTx(fn func(Repository) error) error
+	// ListRooms returns the store's rooms with their type and nightly price.
+	ListRooms(storeID int64) ([]RoomOption, error)
+	// Names maps IDs to names in customers, pets or boarding_rooms (code).
+	CustomerNames(ids []int64) (map[int64]string, error)
+	PetNames(ids []int64) (map[int64]string, error)
+	RoomCodes(ids []int64) (map[int64]string, error)
 }
 
 type repo struct {
@@ -99,6 +105,49 @@ func (r *repo) ListOrders(storeID int64, status string, page, pageSize int) ([]B
 	offset := (page - 1) * pageSize
 	err := q.Order("created_at DESC").Offset(offset).Limit(pageSize).Find(&list).Error
 	return list, total, err
+}
+
+func (r *repo) ListRooms(storeID int64) ([]RoomOption, error) {
+	var rooms []RoomOption
+	err := r.db.Table("boarding_rooms br").
+		Select("br.id, br.code, br.status, rt.id AS room_type_id, rt.code AS room_type_code, rt.name AS room_type_name, rt.price_per_night").
+		Joins("JOIN room_types rt ON rt.id = br.room_type_id").
+		Where("br.store_id = ?", storeID).
+		Order("rt.sort, br.sort, br.code").
+		Scan(&rooms).Error
+	return rooms, err
+}
+
+func (r *repo) CustomerNames(ids []int64) (map[int64]string, error) {
+	return r.lookup("customers", "name", ids)
+}
+
+func (r *repo) PetNames(ids []int64) (map[int64]string, error) {
+	return r.lookup("pets", "name", ids)
+}
+
+func (r *repo) RoomCodes(ids []int64) (map[int64]string, error) {
+	return r.lookup("boarding_rooms", "code", ids)
+}
+
+// lookup reads id -> column for the given ids.
+func (r *repo) lookup(table, column string, ids []int64) (map[int64]string, error) {
+	out := make(map[int64]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		ID    int64
+		Value string
+	}
+	err := r.db.Table(table).Select("id, "+column+" AS value").Where("id IN ?", ids).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[row.ID] = row.Value
+	}
+	return out, nil
 }
 
 func (r *repo) WithTx(fn func(Repository) error) error {

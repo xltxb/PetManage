@@ -84,10 +84,20 @@ func (h *Handler) List(c *gin.Context) {
 
 	list, total, err := h.svc.ListOrders(storeID.(int64), status, page, pageSize)
 	if err != nil {
-		response.Error(c, apperr.Internal(err))
+		response.Error(c, err.(*apperr.AppError))
 		return
 	}
 	response.List(c, list, total, page, pageSize)
+}
+
+// Rooms handles GET /api/v1/boarding-orders/rooms.
+func (h *Handler) Rooms(c *gin.Context) {
+	rooms, err := h.svc.ListRooms(authctx.StoreID(c))
+	if err != nil {
+		response.Error(c, err.(*apperr.AppError))
+		return
+	}
+	response.Success(c, rooms)
 }
 
 // Get handles GET /api/v1/boarding-orders/:id.

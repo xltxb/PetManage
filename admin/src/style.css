@@ -446,4 +446,62 @@ body {
   color: var(--color-coral);
 }
 
+/* ---------- Pickers (src/components/pickers.tsx) ---------- */
+
+.picker-results {
+  max-height: 176px;
+  overflow-y: auto;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: #FFFFFF;
+}
+
+.picker-row {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  font-size: 13px;
+  text-align: left;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.picker-row:last-child {
+  border-bottom: 0;
+}
+
+.picker-row:hover {
+  background: var(--color-paper);
+}
+
+.picker-chosen {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  padding: 6px 10px;
+  background: var(--color-paper);
+  font-size: 14px;
+  color: var(--color-ink);
+}
+
+.picker-link {
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-coral);
+}
+
+.picker-hint {
+  display: block;
+  border: 1px dashed var(--color-line-strong);
+  border-radius: var(--radius-control);
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--color-ink-faint);
+}
+
 } /* @layer components */
