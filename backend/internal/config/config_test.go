@@ -79,3 +79,20 @@ func TestDefaultTenantCode(t *testing.T) {
 		}
 	}
 }
+
+func TestIsProdAndSecretKeyValidation(t *testing.T) {
+	for env, want := range map[string]bool{"prod": true, "production": true, "dev": false, "": false} {
+		if got := (&Config{AppEnv: env}).IsProd(); got != want {
+			t.Errorf("IsProd(%q) = %v", env, got)
+		}
+	}
+	c := &Config{DB: DBConfig{DSN: "x"}, Redis: RedisConfig{Addr: "x"}, JWT: JWTConfig{AccessSecret: "a", RefreshSecret: "r"}}
+	c.TenantSecretKey = "not-a-key"
+	if err := c.validate(); err == nil {
+		t.Fatal("a malformed TENANT_SECRET_KEY was accepted")
+	}
+	c.TenantSecretKey = ""
+	if err := c.validate(); err != nil {
+		t.Fatalf("no TENANT_SECRET_KEY should be allowed: %v", err)
+	}
+}

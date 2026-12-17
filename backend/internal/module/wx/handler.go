@@ -27,7 +27,7 @@ func (h *Handler) Login(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.svc.MockLogin(req)
+	resp, err := h.svc.Login(appIDHeader(c), req)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -42,7 +42,7 @@ func (h *Handler) ServiceOfferings(c *gin.Context) {
 		return
 	}
 
-	offerings, err := h.svc.ListServiceOfferings(storeID)
+	offerings, err := h.svc.ListServiceOfferings(appIDHeader(c), storeID)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -63,7 +63,7 @@ func (h *Handler) CreateAppointment(c *gin.Context) {
 		return
 	}
 
-	appt, err := h.svc.CreateAppointment(who, req)
+	appt, err := h.svc.CreateAppointment(appIDHeader(c), who, req)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -88,7 +88,7 @@ func (h *Handler) CancelAppointment(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.CancelAppointment(who, storeID, appointmentID, time.Now().UTC()); err != nil {
+	if err := h.svc.CancelAppointment(appIDHeader(c), who, storeID, appointmentID, time.Now().UTC()); err != nil {
 		writeError(c, err)
 		return
 	}
@@ -101,6 +101,12 @@ func (h *Handler) customerFromHeader(c *gin.Context) (CustomerIdentity, error) {
 		return CustomerIdentity{}, errors.New("missing customer token")
 	}
 	return h.svc.ParseCustomerToken(parts[1])
+}
+
+// appIDHeader is the mini-program's AppID, which names the tenant. The
+// mini-program sends it from wx.getAccountInfoSync().miniProgram.appId.
+func appIDHeader(c *gin.Context) string {
+	return strings.TrimSpace(c.GetHeader("X-Wx-AppId"))
 }
 
 func writeError(c *gin.Context, err error) {

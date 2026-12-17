@@ -111,11 +111,11 @@ func (f fakeSettingsProvider) GetAll(tenantID, storeID int64) (map[string]interf
 
 func TestMockLoginCreatesCustomerForCode(t *testing.T) {
 	repo := newFakeRepo()
-	svc := NewService(repo, nil, WithTokenSecret(testSecret))
+	svc := newDevService(repo, nil, WithTokenSecret(testSecret))
 
-	resp, err := svc.MockLogin(LoginRequest{Code: "mock-openid-001", StoreID: 1})
+	resp, err := svc.Login("", LoginRequest{Code: "mock-openid-001", StoreID: 1})
 	if err != nil {
-		t.Fatalf("MockLogin error = %v", err)
+		t.Fatalf("Login error = %v", err)
 	}
 	if resp.CustomerID == 0 || resp.Token == "" {
 		t.Fatalf("response = %#v", resp)
@@ -131,10 +131,10 @@ func TestMockLoginCreatesCustomerForCode(t *testing.T) {
 func TestCreateAppointmentUsesAppointmentRules(t *testing.T) {
 	repo := newFakeRepo()
 	appt := &fakeAppointmentCreator{}
-	svc := NewService(repo, appt)
+	svc := newDevService(repo, appt)
 	start := time.Date(2026, 6, 3, 10, 0, 0, 0, time.UTC)
 
-	_, err := svc.CreateAppointment(me, CreateAppointmentRequest{
+	_, err := svc.CreateAppointment("", me, CreateAppointmentRequest{
 		StoreID: 1, PetID: 2, ScheduledStart: start, ServiceOfferingID: 8,
 	})
 	if err != nil {
@@ -148,11 +148,11 @@ func TestCreateAppointmentUsesAppointmentRules(t *testing.T) {
 func TestCreateAppointmentRejectsWhenOnlineBookingDisabled(t *testing.T) {
 	repo := newFakeRepo()
 	appt := &fakeAppointmentCreator{}
-	svc := NewService(repo, appt, WithSettings(fakeSettingsProvider{
+	svc := newDevService(repo, appt, WithSettings(fakeSettingsProvider{
 		settings: map[string]interface{}{"feature.online_booking_enabled": false},
 	}))
 
-	_, err := svc.CreateAppointment(me, CreateAppointmentRequest{
+	_, err := svc.CreateAppointment("", me, CreateAppointmentRequest{
 		StoreID: 1, PetID: 2, ScheduledStart: time.Date(2026, 6, 3, 10, 0, 0, 0, time.UTC), ServiceOfferingID: 8,
 	})
 	if err == nil {
@@ -164,24 +164,24 @@ func TestCreateAppointmentRejectsWhenOnlineBookingDisabled(t *testing.T) {
 }
 
 func TestCancelAppointmentRejectsLateCancellation(t *testing.T) {
-	svc := NewService(newFakeRepo(), &fakeLateCancelAppointmentService{
+	svc := newDevService(newFakeRepo(), &fakeLateCancelAppointmentService{
 		appt: &appointment.Appointment{ID: 99, StoreID: 1, CustomerID: int64Ptr(1), ScheduledStart: time.Now().UTC().Add(90 * time.Minute)},
 	})
 
-	err := svc.CancelAppointment(me, 1, 99, time.Now().UTC())
+	err := svc.CancelAppointment("", me, 1, 99, time.Now().UTC())
 	if err == nil {
 		t.Fatal("expected late cancellation error")
 	}
 }
 
 func TestCancelAppointmentUsesConfiguredDeadline(t *testing.T) {
-	svc := NewService(newFakeRepo(), &fakeLateCancelAppointmentService{
+	svc := newDevService(newFakeRepo(), &fakeLateCancelAppointmentService{
 		appt: &appointment.Appointment{ID: 99, StoreID: 1, CustomerID: int64Ptr(1), ScheduledStart: time.Now().UTC().Add(90 * time.Minute)},
 	}, WithSettings(fakeSettingsProvider{
 		settings: map[string]interface{}{"appointment.cancel_deadline_hours": float64(1)},
 	}))
 
-	err := svc.CancelAppointment(me, 1, 99, time.Now().UTC())
+	err := svc.CancelAppointment("", me, 1, 99, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("CancelAppointment error = %v", err)
 	}
@@ -206,11 +206,11 @@ func (f *fakeLateCancelAppointmentService) Transition(tenantID, id, storeID int6
 }
 
 func TestMockLoginIssuesVerifiableToken(t *testing.T) {
-	svc := NewService(newFakeRepo(), nil, WithTokenSecret(testSecret))
+	svc := newDevService(newFakeRepo(), nil, WithTokenSecret(testSecret))
 
-	resp, err := svc.MockLogin(LoginRequest{Code: "mock-openid-001", StoreID: 1})
+	resp, err := svc.Login("", LoginRequest{Code: "mock-openid-001", StoreID: 1})
 	if err != nil {
-		t.Fatalf("MockLogin error = %v", err)
+		t.Fatalf("Login error = %v", err)
 	}
 	got, err := svc.ParseCustomerToken(resp.Token)
 	if err != nil || got.CustomerID != resp.CustomerID || got.TenantID != 1 {
@@ -219,8 +219,8 @@ func TestMockLoginIssuesVerifiableToken(t *testing.T) {
 }
 
 func TestParseCustomerTokenRejectsForgedTokens(t *testing.T) {
-	svc := NewService(newFakeRepo(), nil, WithTokenSecret(testSecret))
-	other := NewService(newFakeRepo(), nil, WithTokenSecret("another-secret"))
+	svc := newDevService(newFakeRepo(), nil, WithTokenSecret(testSecret))
+	other := newDevService(newFakeRepo(), nil, WithTokenSecret("another-secret"))
 	forged, err := other.issueCustomerToken(1, 1)
 	if err != nil {
 		t.Fatalf("issueCustomerToken error = %v", err)
@@ -234,9 +234,9 @@ func TestParseCustomerTokenRejectsForgedTokens(t *testing.T) {
 }
 
 func TestCustomerTokenRequiresSecret(t *testing.T) {
-	svc := NewService(newFakeRepo(), nil)
-	if _, err := svc.MockLogin(LoginRequest{Code: "x", StoreID: 1}); err == nil {
-		t.Fatal("MockLogin without a token secret should fail")
+	svc := newDevService(newFakeRepo(), nil)
+	if _, err := svc.Login("", LoginRequest{Code: "x", StoreID: 1}); err == nil {
+		t.Fatal("Login without a token secret should fail")
 	}
 }
 
@@ -244,9 +244,9 @@ func TestCancelAppointmentRejectsOtherCustomersAppointment(t *testing.T) {
 	appts := &fakeLateCancelAppointmentService{
 		appt: &appointment.Appointment{ID: 99, StoreID: 1, CustomerID: int64Ptr(7), ScheduledStart: time.Now().UTC().Add(48 * time.Hour)},
 	}
-	svc := NewService(newFakeRepo(), appts)
+	svc := newDevService(newFakeRepo(), appts)
 
-	if err := svc.CancelAppointment(me, 1, 99, time.Now().UTC()); err == nil {
+	if err := svc.CancelAppointment("", me, 1, 99, time.Now().UTC()); err == nil {
 		t.Fatal("expected error when cancelling another customer's appointment")
 	}
 	if appts.transitions != 0 {
@@ -258,10 +258,10 @@ func TestCreateAppointmentRejectsOtherCustomersPet(t *testing.T) {
 	repo := newFakeRepo()
 	repo.petOwners[5] = 7
 	appt := &fakeAppointmentCreator{}
-	svc := NewService(repo, appt)
+	svc := newDevService(repo, appt)
 
 	for _, petID := range []int64{5, 404} {
-		_, err := svc.CreateAppointment(me, CreateAppointmentRequest{
+		_, err := svc.CreateAppointment("", me, CreateAppointmentRequest{
 			StoreID: 1, PetID: petID, ScheduledStart: time.Date(2026, 6, 3, 10, 0, 0, 0, time.UTC), ServiceOfferingID: 8,
 		})
 		if err == nil {
@@ -275,13 +275,13 @@ func TestCreateAppointmentRejectsOtherCustomersPet(t *testing.T) {
 
 func TestLoginKeepsTenantsApart(t *testing.T) {
 	repo := newFakeRepo()
-	svc := NewService(repo, nil, WithTokenSecret(testSecret))
+	svc := newDevService(repo, nil, WithTokenSecret(testSecret))
 
-	a, err := svc.MockLogin(LoginRequest{Code: "same-openid", StoreID: 1})
+	a, err := svc.Login("", LoginRequest{Code: "same-openid", StoreID: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := svc.MockLogin(LoginRequest{Code: "same-openid", StoreID: 2})
+	b, err := svc.Login("", LoginRequest{Code: "same-openid", StoreID: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,36 +292,36 @@ func TestLoginKeepsTenantsApart(t *testing.T) {
 	if whoB.TenantID != 2 || repo.customers[1].TenantID != 2 {
 		t.Fatalf("tenant 2 login: token tenant %d, customer tenant %d", whoB.TenantID, repo.customers[1].TenantID)
 	}
-	again, _ := svc.MockLogin(LoginRequest{Code: "same-openid", StoreID: 1})
+	again, _ := svc.Login("", LoginRequest{Code: "same-openid", StoreID: 1})
 	if again.CustomerID != a.CustomerID {
 		t.Fatal("logging in again created another customer")
 	}
-	if _, err := svc.MockLogin(LoginRequest{Code: "x", StoreID: 404}); err == nil {
+	if _, err := svc.Login("", LoginRequest{Code: "x", StoreID: 404}); err == nil {
 		t.Fatal("login at an unknown store succeeded")
 	}
 }
 
 func TestCustomerCannotUseAnotherTenantsStore(t *testing.T) {
 	appt := &fakeAppointmentCreator{}
-	svc := NewService(newFakeRepo(), appt)
+	svc := newDevService(newFakeRepo(), appt)
 	start := time.Date(2026, 6, 3, 10, 0, 0, 0, time.UTC)
 
-	_, err := svc.CreateAppointment(me, CreateAppointmentRequest{StoreID: 2, PetID: 2, ScheduledStart: start, ServiceOfferingID: 8})
+	_, err := svc.CreateAppointment("", me, CreateAppointmentRequest{StoreID: 2, PetID: 2, ScheduledStart: start, ServiceOfferingID: 8})
 	if err == nil || appt.req.StoreID != 0 {
 		t.Fatalf("booking at another tenant's store: err=%v req=%#v", err, appt.req)
 	}
-	_, missing := svc.CreateAppointment(me, CreateAppointmentRequest{StoreID: 404, PetID: 2, ScheduledStart: start, ServiceOfferingID: 8})
+	_, missing := svc.CreateAppointment("", me, CreateAppointmentRequest{StoreID: 404, PetID: 2, ScheduledStart: start, ServiceOfferingID: 8})
 	if err.Error() != missing.Error() {
 		t.Fatalf("another tenant's store (%v) must look like a missing one (%v)", err, missing)
 	}
 
 	cancel := &fakeLateCancelAppointmentService{appt: &appointment.Appointment{ID: 99, StoreID: 2, CustomerID: int64Ptr(1),
 		ScheduledStart: time.Now().UTC().Add(48 * time.Hour)}}
-	if err := NewService(newFakeRepo(), cancel).CancelAppointment(me, 2, 99, time.Now().UTC()); err == nil || cancel.transitions != 0 {
+	if err := newDevService(newFakeRepo(), cancel).CancelAppointment("", me, 2, 99, time.Now().UTC()); err == nil || cancel.transitions != 0 {
 		t.Fatalf("cancel at another tenant's store: err=%v transitions=%d", err, cancel.transitions)
 	}
 
-	if _, err := svc.CreateAppointment(me, CreateAppointmentRequest{StoreID: 1, PetID: 2, ScheduledStart: start, ServiceOfferingID: 8}); err != nil {
+	if _, err := svc.CreateAppointment("", me, CreateAppointmentRequest{StoreID: 1, PetID: 2, ScheduledStart: start, ServiceOfferingID: 8}); err != nil {
 		t.Fatal(err)
 	}
 	if appt.tenantID != 1 {
@@ -330,7 +330,7 @@ func TestCustomerCannotUseAnotherTenantsStore(t *testing.T) {
 }
 
 func TestCustomerTokenWithoutTenantIsRefused(t *testing.T) {
-	svc := NewService(newFakeRepo(), nil, WithTokenSecret(testSecret))
+	svc := newDevService(newFakeRepo(), nil, WithTokenSecret(testSecret))
 	old, err := svc.issueCustomerToken(0, 5)
 	if err != nil {
 		t.Fatal(err)
@@ -338,4 +338,10 @@ func TestCustomerTokenWithoutTenantIsRefused(t *testing.T) {
 	if _, err := svc.ParseCustomerToken(old); err == nil {
 		t.Fatal("a token without tenant was accepted")
 	}
+}
+
+// newDevService is the service as in development: requests without an AppID
+// and logins without a configured mini-program are allowed.
+func newDevService(repo Repository, appointments AppointmentCreator, opts ...Option) *Service {
+	return NewService(repo, appointments, append(opts, WithDevLogin(true))...)
 }

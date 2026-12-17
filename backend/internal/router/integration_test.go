@@ -43,6 +43,15 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
+	return newTestEnvWith(t, nil)
+}
+
+// testSecretKey encrypts tenant secrets in tests (32 bytes, base64).
+const testSecretKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+
+// newTestEnvWith lets a test adjust the configuration before the router is built.
+func newTestEnvWith(t *testing.T, adjust func(*config.Config)) *testEnv {
+	t.Helper()
 	dsn := os.Getenv("PAWPRINT_TEST_DSN")
 	if dsn == "" {
 		t.Skip("PAWPRINT_TEST_DSN not set")
@@ -59,6 +68,10 @@ func newTestEnv(t *testing.T) *testEnv {
 		Timezone: "Asia/Shanghai",
 
 		DefaultTenantCode: "default",
+		TenantSecretKey:   testSecretKey,
+	}
+	if adjust != nil {
+		adjust(cfg)
 	}
 	claims := auth.AccessClaims{
 		RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},

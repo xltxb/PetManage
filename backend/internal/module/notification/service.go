@@ -14,6 +14,19 @@ type Service struct {
 	repo       Repository
 	smsEnabled bool
 	wxEnabled  bool
+	channels   ChannelConfig
+}
+
+// ChannelConfig tells whether a tenant has set up a channel's account
+// (its own SMS account or WeChat official account).
+type ChannelConfig interface {
+	Configured(tenantID int64, kind string) bool
+}
+
+// SetChannelConfig makes SMS and WeChat sends depend on the tenant having
+// configured that channel, besides the global feature flag.
+func (s *Service) SetChannelConfig(c ChannelConfig) {
+	s.channels = c
 }
 
 func NewService(repo Repository) *Service {
@@ -67,7 +80,7 @@ func (s *Service) Send(req SendRequest) error {
 
 	// Determine status based on channel availability
 	status := StatusSent
-	if !s.isChannelEnabled(req.Channel) {
+	if !s.isChannelEnabled(req.TenantID, req.Channel) {
 		status = StatusSkipped
 	}
 
@@ -137,17 +150,23 @@ func vaccineDuePayload(row VaccineDuePet) map[string]string {
 	}
 }
 
-func (s *Service) isChannelEnabled(channel string) bool {
+func (s *Service) isChannelEnabled(tenantID int64, channel string) bool {
 	switch channel {
 	case ChannelInApp:
 		return true // in-app always enabled
 	case ChannelSMS:
-		return s.smsEnabled
+		return s.smsEnabled && s.tenantConfigured(tenantID, "sms")
 	case ChannelWechatMp:
-		return s.wxEnabled
+		return s.wxEnabled && s.tenantConfigured(tenantID, "wechat_mp")
 	default:
 		return false
 	}
+}
+
+// tenantConfigured: without a ChannelConfig (tests, old wiring) only the
+// feature flags count.
+func (s *Service) tenantConfigured(tenantID int64, kind string) bool {
+	return s.channels == nil || s.channels.Configured(tenantID, kind)
 }
 
 // RenderTemplate replaces {placeholder} values in a template string.
