@@ -67,7 +67,11 @@ func TestIntegrationSecondTenant(t *testing.T) {
 		e.db.Exec(`DELETE FROM tenants WHERE id = ?`, tenantID)
 	})
 
-	// The same username in the default tenant has another password.
+	// The same username in the default tenant has another password. The
+	// failed attempt counts towards that admin's lockout, so reset it after.
+	t.Cleanup(func() {
+		e.db.Exec(`UPDATE users SET failed_login_count = 0, locked_until = NULL WHERE tenant_id = 1 AND username = 'admin'`)
+	})
 	if status, _ := e.call(t, http.MethodPost, "/api/v1/auth/login", "", "",
 		map[string]string{"username": "admin", "password": "second-pw"}); status != http.StatusUnauthorized {
 		t.Fatalf("default tenant with second tenant's password: %d", status)

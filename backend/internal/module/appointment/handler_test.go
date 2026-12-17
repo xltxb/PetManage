@@ -18,6 +18,7 @@ func setupAppointmentRouter(svc *Service) *gin.Engine {
 	h := NewHandler(svc)
 	group := r.Group("/api/v1")
 	group.Use(func(c *gin.Context) {
+		c.Set("tenant_id", int64(1))
 		c.Set("current_store_id", int64(1))
 		c.Next()
 	})
@@ -81,7 +82,7 @@ func TestCreateAppointmentHandlerConflict(t *testing.T) {
 
 func TestTransitionHandler(t *testing.T) {
 	repo := newMockRepo()
-	repo.appointments[1] = &Appointment{ID: 1, StoreID: 1, Status: "pending"}
+	repo.appointments[1] = &Appointment{ID: 1, TenantID: 1, StoreID: 1, Status: "pending"}
 	svc := NewService(repo)
 	router := setupAppointmentRouter(svc)
 
@@ -101,7 +102,7 @@ func TestTransitionHandler(t *testing.T) {
 
 func TestGetAppointmentHandler(t *testing.T) {
 	repo := newMockRepo()
-	repo.appointments[1] = &Appointment{ID: 1, StoreID: 1, Status: "pending"}
+	repo.appointments[1] = &Appointment{ID: 1, TenantID: 1, StoreID: 1, Status: "pending"}
 	svc := NewService(repo)
 	router := setupAppointmentRouter(svc)
 

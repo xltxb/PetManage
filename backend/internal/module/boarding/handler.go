@@ -27,10 +27,9 @@ func (h *Handler) CheckIn(c *gin.Context) {
 		response.Error(c, apperr.BadRequest("参数校验失败"))
 		return
 	}
-	storeID, _ := c.Get("current_store_id")
-	req.StoreID = storeID.(int64)
+	req.StoreID = authctx.StoreID(c)
 
-	order, err := h.svc.CheckIn(req)
+	order, err := h.svc.CheckIn(authctx.TenantID(c), req)
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -45,9 +44,7 @@ func (h *Handler) CheckOut(c *gin.Context) {
 		response.Error(c, apperr.BadRequest("无效的订单ID"))
 		return
 	}
-	storeID, _ := c.Get("current_store_id")
-
-	resp, err := h.svc.CheckOut(id, storeID.(int64))
+	resp, err := h.svc.CheckOut(authctx.TenantID(c), id, authctx.StoreID(c))
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -68,8 +65,7 @@ func (h *Handler) Cancel(c *gin.Context) {
 		return
 	}
 
-	storeID, _ := c.Get("current_store_id")
-	if err := h.svc.Cancel(id, storeID.(int64), authctx.UserID(c), req.Reason); err != nil {
+	if err := h.svc.Cancel(authctx.TenantID(c), id, authctx.StoreID(c), authctx.UserID(c), req.Reason); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -78,11 +74,10 @@ func (h *Handler) Cancel(c *gin.Context) {
 
 // List handles GET /api/v1/boarding-orders.
 func (h *Handler) List(c *gin.Context) {
-	storeID, _ := c.Get("current_store_id")
 	status := c.Query("status")
 	page, pageSize := pagination.Parse(c)
 
-	list, total, err := h.svc.ListOrders(storeID.(int64), status, page, pageSize)
+	list, total, err := h.svc.ListOrders(authctx.TenantID(c), authctx.StoreID(c), status, page, pageSize)
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -92,7 +87,7 @@ func (h *Handler) List(c *gin.Context) {
 
 // Rooms handles GET /api/v1/boarding-orders/rooms.
 func (h *Handler) Rooms(c *gin.Context) {
-	rooms, err := h.svc.ListRooms(authctx.StoreID(c))
+	rooms, err := h.svc.ListRooms(authctx.TenantID(c), authctx.StoreID(c))
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -103,9 +98,7 @@ func (h *Handler) Rooms(c *gin.Context) {
 // Get handles GET /api/v1/boarding-orders/:id.
 func (h *Handler) Get(c *gin.Context) {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
-	storeID, _ := c.Get("current_store_id")
-
-	order, err := h.svc.GetOrder(id, storeID.(int64))
+	order, err := h.svc.GetOrder(authctx.TenantID(c), id, authctx.StoreID(c))
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -127,9 +120,7 @@ func (h *Handler) PostCareLog(c *gin.Context) {
 		return
 	}
 
-	storeID, _ := c.Get("current_store_id")
-
-	if err := h.svc.LogCare(orderID, storeID.(int64), req.Task, req.Status, req.Note, authctx.UserID(c)); err != nil {
+	if err := h.svc.LogCare(authctx.TenantID(c), orderID, authctx.StoreID(c), req.Task, req.Status, req.Note, authctx.UserID(c)); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -139,7 +130,7 @@ func (h *Handler) PostCareLog(c *gin.Context) {
 // GetCareLogs handles GET /api/v1/boarding-orders/:id/care-logs.
 func (h *Handler) GetCareLogs(c *gin.Context) {
 	orderID, _ := strconv.ParseInt(c.Param("id"), 10, 64)
-	logs, err := h.svc.GetCareLogs(orderID, authctx.StoreID(c))
+	logs, err := h.svc.GetCareLogs(authctx.TenantID(c), orderID, authctx.StoreID(c))
 	if err != nil {
 		if appErr, ok := err.(*apperr.AppError); ok {
 			response.Error(c, appErr)

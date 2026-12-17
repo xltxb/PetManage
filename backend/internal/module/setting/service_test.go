@@ -4,22 +4,44 @@ import (
 	"errors"
 	"testing"
 
+	"gorm.io/gorm"
+
 	"pawprint/backend/internal/pkg/apperr"
 )
 
 type fakeSettingRepo struct {
+	rows     []SystemSetting
 	upserted *SystemSetting
 }
 
-func (f *fakeSettingRepo) GetAll(storeID int64) ([]SystemSetting, error) {
-	return nil, nil
+// visible mirrors the repo predicate: same tenant, and either the store's row
+// or the tenant-level (store_id IS NULL) row.
+func (f *fakeSettingRepo) visible(row SystemSetting, tenantID, storeID int64) bool {
+	return row.TenantID == tenantID && (row.StoreID == nil || *row.StoreID == storeID)
 }
 
-func (f *fakeSettingRepo) Get(storeID int64, key string) (*SystemSetting, error) {
-	return nil, errors.New("not implemented")
+func (f *fakeSettingRepo) GetAll(tenantID, storeID int64) ([]SystemSetting, error) {
+	var out []SystemSetting
+	for _, row := range f.rows {
+		if f.visible(row, tenantID, storeID) {
+			out = append(out, row)
+		}
+	}
+	return out, nil
 }
 
-func (f *fakeSettingRepo) Upsert(s *SystemSetting) error {
+func (f *fakeSettingRepo) Get(tenantID, storeID int64, key string) (*SystemSetting, error) {
+	for _, row := range f.rows {
+		if row.Key == key && f.visible(row, tenantID, storeID) {
+			r := row
+			return &r, nil
+		}
+	}
+	return nil, gorm.ErrRecordNotFound
+}
+
+func (f *fakeSettingRepo) Upsert(tenantID int64, s *SystemSetting) error {
+	s.TenantID = tenantID
 	copy := *s
 	f.upserted = &copy
 	return nil
@@ -29,7 +51,7 @@ func TestSetRejectsUnsupportedSettingKey(t *testing.T) {
 	repo := &fakeSettingRepo{}
 	svc := NewService(repo)
 
-	err := svc.Set(1, "feature.raw_json_escape_hatch", true, 9)
+	err := svc.Set(1, 1, "feature.raw_json_escape_hatch", true, 9)
 
 	var appErr *apperr.AppError
 	if !errors.As(err, &appErr) {
@@ -60,7 +82,7 @@ func TestSetValidatesSettingValueShape(t *testing.T) {
 			repo := &fakeSettingRepo{}
 			svc := NewService(repo)
 
-			err := svc.Set(1, tt.key, tt.value, 9)
+			err := svc.Set(1, 1, tt.key, tt.value, 9)
 
 			var appErr *apperr.AppError
 			if !errors.As(err, &appErr) {
@@ -77,7 +99,7 @@ func TestSetPersistsSupportedSetting(t *testing.T) {
 	repo := &fakeSettingRepo{}
 	svc := NewService(repo)
 
-	err := svc.Set(1, "store.business_hours", map[string]interface{}{"open": "09:00", "close": "21:00"}, 9)
+	err := svc.Set(1, 1, "store.business_hours", map[string]interface{}{"open": "09:00", "close": "21:00"}, 9)
 	if err != nil {
 		t.Fatalf("Set error = %v", err)
 	}
@@ -86,5 +108,44 @@ func TestSetPersistsSupportedSetting(t *testing.T) {
 	}
 	if repo.upserted.Value != `{"close":"21:00","open":"09:00"}` {
 		t.Fatalf("Value = %s", repo.upserted.Value)
+	}
+	if repo.upserted.TenantID != 1 {
+		t.Fatalf("TenantID = %d, want 1", repo.upserted.TenantID)
+	}
+}
+
+func TestSetTenantLevelSettingCarriesTenant(t *testing.T) {
+	repo := &fakeSettingRepo{}
+	svc := NewService(repo)
+
+	if err := svc.Set(7, 0, "feature.sms_enabled", true, 9); err != nil {
+		t.Fatalf("Set error = %v", err)
+	}
+	if repo.upserted == nil || repo.upserted.TenantID != 7 || repo.upserted.StoreID != nil {
+		t.Fatalf("upserted = %+v, want tenant 7 tenant-level row", repo.upserted)
+	}
+}
+
+func TestOtherTenantSettingsAreInvisible(t *testing.T) {
+	store := int64(3)
+	repo := &fakeSettingRepo{rows: []SystemSetting{
+		{TenantID: 1, Key: "feature.sms_enabled", Value: "true"},
+		{TenantID: 2, Key: "member.churn_days", Value: "30"},
+		{TenantID: 2, StoreID: &store, Key: "inventory.allow_negative", Value: "true"},
+	}}
+	svc := NewService(repo)
+
+	all, err := svc.GetAll(1, 3)
+	if err != nil {
+		t.Fatalf("GetAll error = %v", err)
+	}
+	if len(all) != 1 || all["feature.sms_enabled"] != true {
+		t.Fatalf("GetAll(tenant 1) = %v, want only tenant 1 rows", all)
+	}
+
+	_, err = svc.Get(1, 3, "member.churn_days")
+	var appErr *apperr.AppError
+	if !errors.As(err, &appErr) || appErr.Code != apperr.NotFound("").Code {
+		t.Fatalf("Get other tenant's key error = %v, want NotFound", err)
 	}
 }

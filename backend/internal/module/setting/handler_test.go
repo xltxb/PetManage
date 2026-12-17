@@ -16,6 +16,7 @@ func TestSetHandlerRecordsJWTUserNotBodyUpdatedBy(t *testing.T) {
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		c.Set("user_id", int64(5))
+		c.Set("tenant_id", int64(4))
 		c.Set("current_store_id", int64(1))
 	})
 	r.PUT("/settings/:key", h.Set)
@@ -29,6 +30,9 @@ func TestSetHandlerRecordsJWTUserNotBodyUpdatedBy(t *testing.T) {
 	}
 	if repo.upserted == nil || repo.upserted.UpdatedBy == nil || *repo.upserted.UpdatedBy != 5 {
 		t.Fatalf("updated_by = %v, want 5 from the JWT", repo.upserted)
+	}
+	if repo.upserted.TenantID != 4 {
+		t.Fatalf("tenant_id = %d, want 4 from the JWT", repo.upserted.TenantID)
 	}
 	if repo.upserted.StoreID == nil || *repo.upserted.StoreID != 1 {
 		t.Fatalf("store_id = %v, want 1", repo.upserted.StoreID)

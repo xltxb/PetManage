@@ -5,8 +5,9 @@ import "time"
 // Customer mirrors the customers table.
 type Customer struct {
 	ID              int64      `gorm:"primaryKey" json:"id"`
+	TenantID        int64      `gorm:"uniqueIndex:uq_customers_tenant_phone,priority:1" json:"-"`
 	Name            string     `gorm:"size:64" json:"name"`
-	Phone           string     `gorm:"uniqueIndex;size:20" json:"phone"`
+	Phone           string     `gorm:"uniqueIndex:uq_customers_tenant_phone,priority:2;size:20" json:"phone"`
 	Gender          int16      `json:"gender"`
 	TierID          int64      `json:"tier_id"`
 	WalletBalance   int64      `json:"wallet_balance"`
@@ -27,6 +28,7 @@ func (Customer) TableName() string { return "customers" }
 // WalletTransaction mirrors wallet_transactions.
 type WalletTransaction struct {
 	ID           int64     `gorm:"primaryKey" json:"id"`
+	TenantID     int64     `json:"-"`
 	CustomerID   int64     `json:"customer_id"`
 	StoreID      int64     `json:"store_id"`
 	Type         string    `gorm:"size:16" json:"type"`
@@ -44,6 +46,7 @@ func (WalletTransaction) TableName() string { return "wallet_transactions" }
 // PointsTransaction mirrors points_transactions.
 type PointsTransaction struct {
 	ID           int64     `gorm:"primaryKey" json:"id"`
+	TenantID     int64     `json:"-"`
 	CustomerID   int64     `json:"customer_id"`
 	StoreID      int64     `json:"store_id"`
 	Type         string    `gorm:"size:16" json:"type"`
@@ -61,6 +64,7 @@ func (PointsTransaction) TableName() string { return "points_transactions" }
 // MembershipTier mirrors membership_tiers.
 type MembershipTier struct {
 	ID            int64   `gorm:"primaryKey" json:"id"`
+	TenantID      int64   `json:"-"`
 	Code          string  `gorm:"size:16" json:"code"`
 	Name          string  `gorm:"size:32" json:"name"`
 	MinTotalSpend int64   `json:"min_total_spend"`

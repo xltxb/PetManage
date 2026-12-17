@@ -17,42 +17,81 @@ type mockRepo struct {
 	inventoryAlerts   []InventoryAlert
 	memberComposition []TierComposition
 	summaryErr        error
+
+	// tenantID, when non-zero, is the only tenant whose data this fake holds;
+	// queries for any other tenant see an empty database.
+	tenantID   int64
+	seenTenant []int64
 }
 
-func (m *mockRepo) GetRevenueToday(storeID int64, tz string) (int64, error) {
+// visible records the tenant the service asked for and reports whether the
+// fake's data belongs to it.
+func (m *mockRepo) visible(tenantID int64) bool {
+	m.seenTenant = append(m.seenTenant, tenantID)
+	return m.tenantID == 0 || m.tenantID == tenantID
+}
+
+func (m *mockRepo) GetRevenueToday(tenantID, storeID int64, tz string) (int64, error) {
+	if !m.visible(tenantID) {
+		return 0, m.summaryErr
+	}
 	return m.revenueToday, m.summaryErr
 }
-func (m *mockRepo) GetAppointmentCountToday(storeID int64, tz string) (int64, error) {
+func (m *mockRepo) GetAppointmentCountToday(tenantID, storeID int64, tz string) (int64, error) {
+	if !m.visible(tenantID) {
+		return 0, m.summaryErr
+	}
 	return m.appointmentCount, m.summaryErr
 }
-func (m *mockRepo) GetPetsInStore(storeID int64, tz string) (int64, error) {
+func (m *mockRepo) GetPetsInStore(tenantID, storeID int64, tz string) (int64, error) {
+	if !m.visible(tenantID) {
+		return 0, m.summaryErr
+	}
 	return m.petsInStore, m.summaryErr
 }
-func (m *mockRepo) GetNewMembersToday(storeID int64, tz string) (int64, error) {
+func (m *mockRepo) GetNewMembersToday(tenantID, storeID int64, tz string) (int64, error) {
+	if !m.visible(tenantID) {
+		return 0, m.summaryErr
+	}
 	return m.newMembersCount, m.summaryErr
 }
-func (m *mockRepo) GetRevenueTrend(storeID int64, days int, tz string) ([]RevenuePoint, error) {
+func (m *mockRepo) GetRevenueTrend(tenantID, storeID int64, days int, tz string) ([]RevenuePoint, error) {
+	if !m.visible(tenantID) {
+		return nil, m.summaryErr
+	}
 	return m.revenueTrend, m.summaryErr
 }
-func (m *mockRepo) GetTodayAppointments(storeID int64, tz string) ([]AppointmentTimelineItem, error) {
+func (m *mockRepo) GetTodayAppointments(tenantID, storeID int64, tz string) ([]AppointmentTimelineItem, error) {
+	if !m.visible(tenantID) {
+		return nil, m.summaryErr
+	}
 	return m.todayAppointments, m.summaryErr
 }
-func (m *mockRepo) GetPopularServices(storeID int64, month time.Time) ([]ServiceRank, error) {
+func (m *mockRepo) GetPopularServices(tenantID, storeID int64, month time.Time) ([]ServiceRank, error) {
+	if !m.visible(tenantID) {
+		return nil, m.summaryErr
+	}
 	return m.popularServices, m.summaryErr
 }
-func (m *mockRepo) GetInventoryAlerts(storeID int64) ([]InventoryAlert, error) {
+func (m *mockRepo) GetInventoryAlerts(tenantID, storeID int64) ([]InventoryAlert, error) {
+	if !m.visible(tenantID) {
+		return nil, m.summaryErr
+	}
 	return m.inventoryAlerts, m.summaryErr
 }
-func (m *mockRepo) GetMemberComposition(storeID int64) ([]TierComposition, error) {
+func (m *mockRepo) GetMemberComposition(tenantID, storeID int64) ([]TierComposition, error) {
+	if !m.visible(tenantID) {
+		return nil, m.summaryErr
+	}
 	return m.memberComposition, m.summaryErr
 }
 
 func TestGetSummary(t *testing.T) {
 	repo := &mockRepo{
-		revenueToday:      100000,
-		appointmentCount:  8,
-		petsInStore:       12,
-		newMembersCount:   3,
+		revenueToday:     100000,
+		appointmentCount: 8,
+		petsInStore:      12,
+		newMembersCount:  3,
 		revenueTrend: []RevenuePoint{
 			{Date: "2026-05-20", Amount: 50000},
 			{Date: "2026-05-21", Amount: 80000},
@@ -73,7 +112,7 @@ func TestGetSummary(t *testing.T) {
 	}
 
 	svc := NewService(repo, "Asia/Shanghai")
-	summary, err := svc.GetSummary(1)
+	summary, err := svc.GetSummary(1, 1)
 	if err != nil {
 		t.Fatalf("GetSummary() error: %v", err)
 	}
@@ -110,8 +149,57 @@ func TestGetSummary(t *testing.T) {
 func TestGetSummaryRequiresStoreID(t *testing.T) {
 	repo := &mockRepo{}
 	svc := NewService(repo, "Asia/Shanghai")
-	_, err := svc.GetSummary(0)
+	_, err := svc.GetSummary(1, 0)
 	if err == nil {
 		t.Fatal("expected error for storeID=0")
+	}
+}
+
+func TestGetSummaryRequiresTenantID(t *testing.T) {
+	svc := NewService(&mockRepo{}, "Asia/Shanghai")
+	if _, err := svc.GetSummary(0, 1); err == nil {
+		t.Fatal("expected error for tenantID=0")
+	}
+}
+
+func TestGetSummaryPassesTenantToEveryQuery(t *testing.T) {
+	repo := &mockRepo{}
+	svc := NewService(repo, "Asia/Shanghai")
+	if _, err := svc.GetSummary(7, 1); err != nil {
+		t.Fatalf("GetSummary() error: %v", err)
+	}
+	if len(repo.seenTenant) != 9 {
+		t.Fatalf("repository called %d times, want 9", len(repo.seenTenant))
+	}
+	for i, id := range repo.seenTenant {
+		if id != 7 {
+			t.Errorf("call %d got tenantID %d, want 7", i, id)
+		}
+	}
+}
+
+func TestGetSummaryHidesOtherTenantsData(t *testing.T) {
+	repo := &mockRepo{
+		tenantID:          1,
+		revenueToday:      100000,
+		appointmentCount:  8,
+		petsInStore:       12,
+		newMembersCount:   3,
+		revenueTrend:      []RevenuePoint{{Date: "2026-05-20", Amount: 50000}},
+		popularServices:   []ServiceRank{{ServiceName: "全套SPA", Count: 15}},
+		inventoryAlerts:   []InventoryAlert{{ProductName: "幼犬粮", Quantity: 6, SafetyStock: 8}},
+		memberComposition: []TierComposition{{TierName: "普通会员", Count: 50}},
+	}
+	svc := NewService(repo, "Asia/Shanghai")
+	summary, err := svc.GetSummary(2, 1)
+	if err != nil {
+		t.Fatalf("GetSummary() error: %v", err)
+	}
+	if summary.RevenueToday != 0 || summary.AppointmentCount != 0 || summary.PetsInStore != 0 || summary.NewMembersCount != 0 {
+		t.Errorf("other tenant's counters leaked: %+v", summary)
+	}
+	if len(summary.RevenueTrend) != 0 || len(summary.PopularServices) != 0 ||
+		len(summary.InventoryAlerts) != 0 || len(summary.MemberComposition) != 0 {
+		t.Errorf("other tenant's lists leaked: %+v", summary)
 	}
 }

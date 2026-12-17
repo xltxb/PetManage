@@ -30,9 +30,7 @@ func (h *Handler) SaleOut(c *gin.Context) {
 		response.Error(c, apperr.BadRequest("参数校验失败"))
 		return
 	}
-	storeID, _ := c.Get("current_store_id")
-
-	if err := h.svc.SaleOut(storeID.(int64), req.ProductID, req.Quantity, authctx.UserID(c), req.RefType, req.RefID); err != nil {
+	if err := h.svc.SaleOut(authctx.TenantID(c), authctx.StoreID(c), req.ProductID, req.Quantity, authctx.UserID(c), req.RefType, req.RefID); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -52,9 +50,7 @@ func (h *Handler) PurchaseIn(c *gin.Context) {
 		response.Error(c, apperr.BadRequest("参数校验失败"))
 		return
 	}
-	storeID, _ := c.Get("current_store_id")
-
-	if err := h.svc.PurchaseIn(storeID.(int64), req.ProductID, req.Quantity, authctx.UserID(c), req.RefType, req.RefID); err != nil {
+	if err := h.svc.PurchaseIn(authctx.TenantID(c), authctx.StoreID(c), req.ProductID, req.Quantity, authctx.UserID(c), req.RefType, req.RefID); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -73,9 +69,7 @@ func (h *Handler) Adjust(c *gin.Context) {
 		response.Error(c, apperr.BadRequest("参数校验失败"))
 		return
 	}
-	storeID, _ := c.Get("current_store_id")
-
-	if err := h.svc.Adjust(storeID.(int64), req.ProductID, req.Delta, authctx.UserID(c), req.Remark); err != nil {
+	if err := h.svc.Adjust(authctx.TenantID(c), authctx.StoreID(c), req.ProductID, req.Delta, authctx.UserID(c), req.Remark); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -84,20 +78,20 @@ func (h *Handler) Adjust(c *gin.Context) {
 
 // Alerts handles GET /api/v1/inventory/alerts.
 func (h *Handler) Alerts(c *gin.Context) {
-	storeID, _ := c.Get("current_store_id")
-	alerts, err := h.svc.repo.CheckSafetyStock(storeID.(int64))
+	alerts, err := h.svc.repo.CheckSafetyStock(authctx.TenantID(c), authctx.StoreID(c))
 	if err != nil {
 		response.Error(c, apperr.Internal(err))
 		return
 	}
-	if alerts == nil { alerts = []InventoryAlert{} }
+	if alerts == nil {
+		alerts = []InventoryAlert{}
+	}
 	response.Success(c, alerts)
 }
 
 // Products handles GET /api/v1/inventory/products.
 func (h *Handler) Products(c *gin.Context) {
-	storeID, _ := c.Get("current_store_id")
-	list, err := h.svc.repo.ListStock(storeID.(int64))
+	list, err := h.svc.repo.ListStock(authctx.TenantID(c), authctx.StoreID(c))
 	if err != nil {
 		response.Error(c, apperr.Internal(err))
 		return

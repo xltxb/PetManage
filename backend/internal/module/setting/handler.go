@@ -19,8 +19,7 @@ func NewHandler(svc *Service) *Handler {
 
 // GetAll handles GET /api/v1/settings.
 func (h *Handler) GetAll(c *gin.Context) {
-	storeID, _ := c.Get("current_store_id")
-	settings, err := h.svc.GetAll(storeID.(int64))
+	settings, err := h.svc.GetAll(authctx.TenantID(c), authctx.StoreID(c))
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -31,8 +30,7 @@ func (h *Handler) GetAll(c *gin.Context) {
 // Get handles GET /api/v1/settings/:key.
 func (h *Handler) Get(c *gin.Context) {
 	key := c.Param("key")
-	storeID, _ := c.Get("current_store_id")
-	val, err := h.svc.Get(storeID.(int64), key)
+	val, err := h.svc.Get(authctx.TenantID(c), authctx.StoreID(c), key)
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -50,10 +48,8 @@ func (h *Handler) Set(c *gin.Context) {
 		response.Error(c, apperr.BadRequest("参数校验失败"))
 		return
 	}
-	storeID, _ := c.Get("current_store_id")
-
-	// The editor is the logged-in user, never a value from the request body.
-	if err := h.svc.Set(storeID.(int64), key, body.Value, authctx.UserID(c)); err != nil {
+	// The tenant and editor come from the token, never from the request body.
+	if err := h.svc.Set(authctx.TenantID(c), authctx.StoreID(c), key, body.Value, authctx.UserID(c)); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}

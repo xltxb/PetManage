@@ -22,11 +22,10 @@ func NewHandler(svc *Service) *Handler {
 
 // List handles GET /api/v1/customers.
 func (h *Handler) List(c *gin.Context) {
-	storeID, _ := c.Get("current_store_id")
 	keyword := c.Query("keyword")
 	page, pageSize := pagination.Parse(c)
 
-	list, total, err := h.svc.ListCustomers(storeID.(int64), keyword, page, pageSize)
+	list, total, err := h.svc.ListCustomers(authctx.TenantID(c), authctx.StoreID(c), keyword, page, pageSize)
 	if err != nil {
 		response.Error(c, apperr.Internal(err))
 		return
@@ -37,7 +36,7 @@ func (h *Handler) List(c *gin.Context) {
 // Get handles GET /api/v1/customers/:id.
 func (h *Handler) Get(c *gin.Context) {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
-	customer, err := h.svc.GetCustomer(id)
+	customer, err := h.svc.GetCustomer(authctx.TenantID(c), id)
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -56,7 +55,7 @@ func (h *Handler) Recharge(c *gin.Context) {
 
 	req.StoreID = authctx.StoreID(c)
 
-	if err := h.svc.Recharge(customerID, req.Amount, req.StoreID, authctx.UserID(c), req.Remark); err != nil {
+	if err := h.svc.Recharge(authctx.TenantID(c), customerID, req.Amount, req.StoreID, authctx.UserID(c), req.Remark); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -72,9 +71,7 @@ func (h *Handler) AdjustWallet(c *gin.Context) {
 		return
 	}
 
-	storeID, _ := c.Get("current_store_id")
-
-	if err := h.svc.WalletAdjust(customerID, req.Amount, storeID.(int64), authctx.UserID(c), req.Remark); err != nil {
+	if err := h.svc.WalletAdjust(authctx.TenantID(c), customerID, req.Amount, authctx.StoreID(c), authctx.UserID(c), req.Remark); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}

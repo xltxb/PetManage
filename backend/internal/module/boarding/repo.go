@@ -8,27 +8,33 @@ import (
 )
 
 // Repository defines the data access interface for boarding.
+// Every method is limited to tenantID.
 type Repository interface {
-	FindRoomByID(roomID int64) (*BoardingRoom, error)
+	FindRoomByID(tenantID, roomID int64) (*BoardingRoom, error)
 	// FindRoomForUpdate and FindOrderForUpdate lock the row until the
 	// surrounding transaction ends. Call them inside WithTx.
-	FindRoomForUpdate(roomID int64) (*BoardingRoom, error)
-	FindOrderForUpdate(id, storeID int64) (*BoardingOrder, error)
-	FindFreeRoom(storeID, roomTypeID int64) (*BoardingRoom, error)
-	FindOrderByID(id, storeID int64) (*BoardingOrder, error)
-	UpdateRoom(r *BoardingRoom) error
-	CreateOrder(o *BoardingOrder) error
-	UpdateOrder(o *BoardingOrder) error
-	CreateCareLog(cl *CareLog) error
-	FindCareLogs(orderID int64, date time.Time) ([]CareLog, error)
-	ListOrders(storeID int64, status string, page, pageSize int) ([]BoardingOrder, int64, error)
+	FindRoomForUpdate(tenantID, roomID int64) (*BoardingRoom, error)
+	FindOrderForUpdate(tenantID, id, storeID int64) (*BoardingOrder, error)
+	FindFreeRoom(tenantID, storeID, roomTypeID int64) (*BoardingRoom, error)
+	FindOrderByID(tenantID, id, storeID int64) (*BoardingOrder, error)
+	UpdateRoom(tenantID int64, r *BoardingRoom) error
+	CreateOrder(tenantID int64, o *BoardingOrder) error
+	UpdateOrder(tenantID int64, o *BoardingOrder) error
+	CreateCareLog(tenantID int64, cl *CareLog) error
+	FindCareLogs(tenantID, orderID int64, date time.Time) ([]CareLog, error)
+	ListOrders(tenantID, storeID int64, status string, page, pageSize int) ([]BoardingOrder, int64, error)
 	WithTx(fn func(Repository) error) error
 	// ListRooms returns the store's rooms with their type and nightly price.
-	ListRooms(storeID int64) ([]RoomOption, error)
+	ListRooms(tenantID, storeID int64) ([]RoomOption, error)
 	// Names maps IDs to names in customers, pets or boarding_rooms (code).
-	CustomerNames(ids []int64) (map[int64]string, error)
-	PetNames(ids []int64) (map[int64]string, error)
-	RoomCodes(ids []int64) (map[int64]string, error)
+	CustomerNames(tenantID int64, ids []int64) (map[int64]string, error)
+	PetNames(tenantID int64, ids []int64) (map[int64]string, error)
+	RoomCodes(tenantID int64, ids []int64) (map[int64]string, error)
+	// CustomerExists reports whether the customer belongs to the tenant.
+	CustomerExists(tenantID, customerID int64) (bool, error)
+	// PetOfCustomerExists reports whether the pet belongs to the tenant and
+	// to customerID.
+	PetOfCustomerExists(tenantID, customerID, petID int64) (bool, error)
 }
 
 type repo struct {
@@ -39,65 +45,72 @@ func NewRepository(db *gorm.DB) Repository {
 	return &repo{db: db}
 }
 
-func (r *repo) FindRoomByID(roomID int64) (*BoardingRoom, error) {
+func (r *repo) FindRoomByID(tenantID, roomID int64) (*BoardingRoom, error) {
 	var room BoardingRoom
-	err := r.db.First(&room, roomID).Error
+	err := r.db.Where("id = ? AND tenant_id = ?", roomID, tenantID).First(&room).Error
 	return &room, err
 }
 
-func (r *repo) FindRoomForUpdate(roomID int64) (*BoardingRoom, error) {
+func (r *repo) FindRoomForUpdate(tenantID, roomID int64) (*BoardingRoom, error) {
 	var room BoardingRoom
-	err := r.db.Clauses(clause.Locking{Strength: "UPDATE"}).First(&room, roomID).Error
+	err := r.db.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id = ? AND tenant_id = ?", roomID, tenantID).First(&room).Error
 	return &room, err
 }
 
-func (r *repo) FindOrderForUpdate(id, storeID int64) (*BoardingOrder, error) {
+func (r *repo) FindOrderForUpdate(tenantID, id, storeID int64) (*BoardingOrder, error) {
 	var o BoardingOrder
 	err := r.db.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("id = ? AND store_id = ? AND deleted_at IS NULL", id, storeID).First(&o).Error
+		Where("id = ? AND tenant_id = ? AND store_id = ? AND deleted_at IS NULL", id, tenantID, storeID).First(&o).Error
 	return &o, err
 }
 
-func (r *repo) FindFreeRoom(storeID, roomTypeID int64) (*BoardingRoom, error) {
+func (r *repo) FindFreeRoom(tenantID, storeID, roomTypeID int64) (*BoardingRoom, error) {
 	var room BoardingRoom
-	err := r.db.Where("store_id = ? AND room_type_id = ? AND status = ?", storeID, roomTypeID, RoomStatusFree).
+	err := r.db.Where("tenant_id = ? AND store_id = ? AND room_type_id = ? AND status = ?", tenantID, storeID, roomTypeID, RoomStatusFree).
 		First(&room).Error
 	return &room, err
 }
 
-func (r *repo) FindOrderByID(id, storeID int64) (*BoardingOrder, error) {
+func (r *repo) FindOrderByID(tenantID, id, storeID int64) (*BoardingOrder, error) {
 	var o BoardingOrder
-	err := r.db.Where("id = ? AND store_id = ? AND deleted_at IS NULL", id, storeID).First(&o).Error
+	err := r.db.Where("id = ? AND tenant_id = ? AND store_id = ? AND deleted_at IS NULL", id, tenantID, storeID).First(&o).Error
 	return &o, err
 }
 
-func (r *repo) UpdateRoom(room *BoardingRoom) error {
-	return r.db.Save(room).Error
+// UpdateRoom writes every column of room, limited to the tenant's row.
+func (r *repo) UpdateRoom(tenantID int64, room *BoardingRoom) error {
+	room.TenantID = tenantID
+	return r.db.Model(room).Where("tenant_id = ?", tenantID).Select("*").Updates(room).Error
 }
 
-func (r *repo) CreateOrder(o *BoardingOrder) error {
+func (r *repo) CreateOrder(tenantID int64, o *BoardingOrder) error {
+	o.TenantID = tenantID
 	return r.db.Create(o).Error
 }
 
-func (r *repo) UpdateOrder(o *BoardingOrder) error {
-	return r.db.Save(o).Error
+// UpdateOrder writes every column of o, limited to the tenant's row.
+func (r *repo) UpdateOrder(tenantID int64, o *BoardingOrder) error {
+	o.TenantID = tenantID
+	return r.db.Model(o).Where("tenant_id = ?", tenantID).Select("*").Updates(o).Error
 }
 
-func (r *repo) CreateCareLog(cl *CareLog) error {
+func (r *repo) CreateCareLog(tenantID int64, cl *CareLog) error {
+	cl.TenantID = tenantID
 	return r.db.Create(cl).Error
 }
 
-func (r *repo) FindCareLogs(orderID int64, date time.Time) ([]CareLog, error) {
+func (r *repo) FindCareLogs(tenantID, orderID int64, date time.Time) ([]CareLog, error) {
 	var logs []CareLog
-	err := r.db.Where("boarding_order_id = ? AND log_date = ?", orderID, date.Format("2006-01-02")).
+	err := r.db.Where("tenant_id = ? AND boarding_order_id = ? AND log_date = ?", tenantID, orderID, date.Format("2006-01-02")).
 		Find(&logs).Error
 	return logs, err
 }
 
-func (r *repo) ListOrders(storeID int64, status string, page, pageSize int) ([]BoardingOrder, int64, error) {
+func (r *repo) ListOrders(tenantID, storeID int64, status string, page, pageSize int) ([]BoardingOrder, int64, error) {
 	var list []BoardingOrder
 	var total int64
-	q := r.db.Where("store_id = ? AND deleted_at IS NULL", storeID)
+	q := r.db.Where("tenant_id = ? AND store_id = ? AND deleted_at IS NULL", tenantID, storeID)
 	if status != "" {
 		q = q.Where("status = ?", status)
 	}
@@ -107,31 +120,31 @@ func (r *repo) ListOrders(storeID int64, status string, page, pageSize int) ([]B
 	return list, total, err
 }
 
-func (r *repo) ListRooms(storeID int64) ([]RoomOption, error) {
+func (r *repo) ListRooms(tenantID, storeID int64) ([]RoomOption, error) {
 	var rooms []RoomOption
 	err := r.db.Table("boarding_rooms br").
 		Select("br.id, br.code, br.status, rt.id AS room_type_id, rt.code AS room_type_code, rt.name AS room_type_name, rt.price_per_night").
-		Joins("JOIN room_types rt ON rt.id = br.room_type_id").
-		Where("br.store_id = ?", storeID).
+		Joins("JOIN room_types rt ON rt.id = br.room_type_id AND rt.tenant_id = ?", tenantID).
+		Where("br.tenant_id = ? AND br.store_id = ?", tenantID, storeID).
 		Order("rt.sort, br.sort, br.code").
 		Scan(&rooms).Error
 	return rooms, err
 }
 
-func (r *repo) CustomerNames(ids []int64) (map[int64]string, error) {
-	return r.lookup("customers", "name", ids)
+func (r *repo) CustomerNames(tenantID int64, ids []int64) (map[int64]string, error) {
+	return r.lookup("customers", "name", tenantID, ids)
 }
 
-func (r *repo) PetNames(ids []int64) (map[int64]string, error) {
-	return r.lookup("pets", "name", ids)
+func (r *repo) PetNames(tenantID int64, ids []int64) (map[int64]string, error) {
+	return r.lookup("pets", "name", tenantID, ids)
 }
 
-func (r *repo) RoomCodes(ids []int64) (map[int64]string, error) {
-	return r.lookup("boarding_rooms", "code", ids)
+func (r *repo) RoomCodes(tenantID int64, ids []int64) (map[int64]string, error) {
+	return r.lookup("boarding_rooms", "code", tenantID, ids)
 }
 
-// lookup reads id -> column for the given ids.
-func (r *repo) lookup(table, column string, ids []int64) (map[int64]string, error) {
+// lookup reads id -> column for the given ids of the tenant.
+func (r *repo) lookup(table, column string, tenantID int64, ids []int64) (map[int64]string, error) {
 	out := make(map[int64]string, len(ids))
 	if len(ids) == 0 {
 		return out, nil
@@ -140,7 +153,8 @@ func (r *repo) lookup(table, column string, ids []int64) (map[int64]string, erro
 		ID    int64
 		Value string
 	}
-	err := r.db.Table(table).Select("id, "+column+" AS value").Where("id IN ?", ids).Scan(&rows).Error
+	err := r.db.Table(table).Select("id, "+column+" AS value").
+		Where("tenant_id = ? AND id IN ?", tenantID, ids).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
@@ -148,6 +162,19 @@ func (r *repo) lookup(table, column string, ids []int64) (map[int64]string, erro
 		out[row.ID] = row.Value
 	}
 	return out, nil
+}
+
+func (r *repo) CustomerExists(tenantID, customerID int64) (bool, error) {
+	var count int64
+	err := r.db.Table("customers").Where("id = ? AND tenant_id = ?", customerID, tenantID).Count(&count).Error
+	return count > 0, err
+}
+
+func (r *repo) PetOfCustomerExists(tenantID, customerID, petID int64) (bool, error) {
+	var count int64
+	err := r.db.Table("pets").
+		Where("id = ? AND tenant_id = ? AND customer_id = ?", petID, tenantID, customerID).Count(&count).Error
+	return count > 0, err
 }
 
 func (r *repo) WithTx(fn func(Repository) error) error {

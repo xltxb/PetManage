@@ -109,6 +109,7 @@ psql "$DB_DSN" -f backend/migrations/000001_init_schema.up.sql
 psql "$DB_DSN" -f backend/migrations/000002_seed_data.up.sql
 psql "$DB_DSN" -f backend/migrations/000003_auth_lockout_idempotency.up.sql
 psql "$DB_DSN" -f backend/migrations/000004_multi_tenant.up.sql
+psql "$DB_DSN" -f backend/migrations/000005_tenant_id_required.up.sql
 ```
 
 种子数据中的演示账号密码统一为：

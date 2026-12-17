@@ -18,6 +18,7 @@ var errTokenNotConfigured = errors.New("wx token secret not configured")
 type customerClaims struct {
 	jwt.RegisteredClaims
 	CustomerID int64 `json:"cid"`
+	TenantID   int64 `json:"tid"`
 }
 
 // WithTokenSecret sets the HMAC secret used to sign customer tokens.
@@ -27,7 +28,7 @@ func WithTokenSecret(secret string) Option {
 	}
 }
 
-func (s *Service) issueCustomerToken(customerID int64) (string, error) {
+func (s *Service) issueCustomerToken(tenantID, customerID int64) (string, error) {
 	if s.tokenSecret == "" {
 		return "", errTokenNotConfigured
 	}
@@ -39,14 +40,22 @@ func (s *Service) issueCustomerToken(customerID int64) (string, error) {
 			ExpiresAt: jwt.NewNumericDate(now.Add(customerTokenTTL)),
 		},
 		CustomerID: customerID,
+		TenantID:   tenantID,
 	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(s.tokenSecret))
 }
 
-// ParseCustomerToken validates a customer token and returns the customer ID.
-func (s *Service) ParseCustomerToken(tokenStr string) (int64, error) {
+// CustomerIdentity is who a customer token was issued to.
+type CustomerIdentity struct {
+	TenantID   int64
+	CustomerID int64
+}
+
+// ParseCustomerToken validates a customer token. Tokens issued before
+// multi-tenancy carry no tenant and are refused: the customer logs in again.
+func (s *Service) ParseCustomerToken(tokenStr string) (CustomerIdentity, error) {
 	if s.tokenSecret == "" {
-		return 0, errTokenNotConfigured
+		return CustomerIdentity{}, errTokenNotConfigured
 	}
 	claims := &customerClaims{}
 	token, err := jwt.ParseWithClaims(tokenStr, claims,
@@ -59,11 +68,8 @@ func (s *Service) ParseCustomerToken(tokenStr string) (int64, error) {
 		jwt.WithAudience(customerTokenAudience),
 		jwt.WithExpirationRequired(),
 	)
-	if err != nil || !token.Valid {
-		return 0, errors.New("invalid customer token")
+	if err != nil || !token.Valid || claims.CustomerID <= 0 || claims.TenantID <= 0 {
+		return CustomerIdentity{}, errors.New("invalid customer token")
 	}
-	if claims.CustomerID <= 0 {
-		return 0, errors.New("invalid customer token")
-	}
-	return claims.CustomerID, nil
+	return CustomerIdentity{TenantID: claims.TenantID, CustomerID: claims.CustomerID}, nil
 }

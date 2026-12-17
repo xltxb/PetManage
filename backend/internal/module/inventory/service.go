@@ -22,7 +22,7 @@ type Notifier interface {
 }
 
 type SettingsProvider interface {
-	GetAll(storeID int64) (map[string]interface{}, error)
+	GetAll(tenantID, storeID int64) (map[string]interface{}, error)
 }
 
 type Option func(*Service)
@@ -47,10 +47,10 @@ func NewService(repo Repository, opts ...Option) *Service {
 	return s
 }
 
-// SaleOut deducts quantity from inventory.
-func (s *Service) SaleOut(storeID, productID int64, quantity int, operatorID int64, refType string, refID int64) error {
+// SaleOut deducts quantity from the tenant's inventory in storeID.
+func (s *Service) SaleOut(tenantID, storeID, productID int64, quantity int, operatorID int64, refType string, refID int64) error {
 	return s.repo.WithTx(func(txRepo Repository) error {
-		inv, err := txRepo.GetInventoryForUpdate(storeID, productID)
+		inv, err := txRepo.GetInventoryForUpdate(tenantID, storeID, productID)
 		if err != nil {
 			if err == gorm.ErrRecordNotFound {
 				return apperr.NotFound("库存记录不存在")
@@ -58,7 +58,7 @@ func (s *Service) SaleOut(storeID, productID int64, quantity int, operatorID int
 			return apperr.Internal(err)
 		}
 
-		allowNegative, err := s.allowNegativeStock(storeID)
+		allowNegative, err := s.allowNegativeStock(tenantID, storeID)
 		if err != nil {
 			return err
 		}
@@ -70,7 +70,7 @@ func (s *Service) SaleOut(storeID, productID int64, quantity int, operatorID int
 		inv.Quantity = newQty
 		inv.HasAlert = newQty <= inv.SafetyStock && inv.SafetyStock > 0
 
-		if err := txRepo.UpdateInventory(inv); err != nil {
+		if err := txRepo.UpdateInventory(tenantID, inv); err != nil {
 			return apperr.Internal(err)
 		}
 
@@ -80,16 +80,17 @@ func (s *Service) SaleOut(storeID, productID int64, quantity int, operatorID int
 		}
 
 		tx := &StockTransaction{
-			StoreID: storeID, ProductID: productID, Type: TxSaleOut,
+			TenantID: tenantID, StoreID: storeID, ProductID: productID, Type: TxSaleOut,
 			Quantity: -quantity, BalanceAfter: newQty,
 			RefType: refType, RefID: refID, OperatorID: opID,
 		}
-		if err := txRepo.CreateTransaction(tx); err != nil {
+		if err := txRepo.CreateTransaction(tenantID, tx); err != nil {
 			return apperr.Internal(err)
 		}
 
 		if inv.HasAlert && s.notifier != nil {
 			return s.notifier.Send(notification.SendRequest{
+				TenantID:     tenantID,
 				StoreID:      storeID,
 				TemplateCode: "stock_low",
 				Channel:      notification.ChannelInApp,
@@ -103,11 +104,11 @@ func (s *Service) SaleOut(storeID, productID int64, quantity int, operatorID int
 	})
 }
 
-func (s *Service) allowNegativeStock(storeID int64) (bool, error) {
+func (s *Service) allowNegativeStock(tenantID, storeID int64) (bool, error) {
 	if s.settings == nil {
 		return false, nil
 	}
-	settings, err := s.settings.GetAll(storeID)
+	settings, err := s.settings.GetAll(tenantID, storeID)
 	if err != nil {
 		return false, apperr.Internal(err)
 	}
@@ -119,9 +120,9 @@ func (s *Service) allowNegativeStock(storeID int64) (bool, error) {
 }
 
 // PurchaseIn adds quantity to inventory.
-func (s *Service) PurchaseIn(storeID, productID int64, quantity int, operatorID int64, refType string, refID int64) error {
+func (s *Service) PurchaseIn(tenantID, storeID, productID int64, quantity int, operatorID int64, refType string, refID int64) error {
 	return s.repo.WithTx(func(txRepo Repository) error {
-		inv, err := txRepo.GetInventoryForUpdate(storeID, productID)
+		inv, err := txRepo.GetInventoryForUpdate(tenantID, storeID, productID)
 		if err != nil {
 			if err == gorm.ErrRecordNotFound {
 				return apperr.NotFound("库存记录不存在")
@@ -133,7 +134,7 @@ func (s *Service) PurchaseIn(storeID, productID int64, quantity int, operatorID 
 		inv.Quantity = newQty
 		inv.HasAlert = newQty <= inv.SafetyStock && inv.SafetyStock > 0
 
-		if err := txRepo.UpdateInventory(inv); err != nil {
+		if err := txRepo.UpdateInventory(tenantID, inv); err != nil {
 			return apperr.Internal(err)
 		}
 
@@ -143,26 +144,26 @@ func (s *Service) PurchaseIn(storeID, productID int64, quantity int, operatorID 
 		}
 
 		tx := &StockTransaction{
-			StoreID: storeID, ProductID: productID, Type: TxPurchaseIn,
+			TenantID: tenantID, StoreID: storeID, ProductID: productID, Type: TxPurchaseIn,
 			Quantity: quantity, BalanceAfter: newQty,
 			RefType: refType, RefID: refID, OperatorID: opID,
 		}
-		return txRepo.CreateTransaction(tx)
+		return txRepo.CreateTransaction(tenantID, tx)
 	})
 }
 
 // ReverseSaleOut restores stock for a refunded sale.
-func (s *Service) ReverseSaleOut(storeID, productID int64, quantity int, operatorID int64, refType string, refID int64) error {
-	return s.PurchaseIn(storeID, productID, quantity, operatorID, refType, refID)
+func (s *Service) ReverseSaleOut(tenantID, storeID, productID int64, quantity int, operatorID int64, refType string, refID int64) error {
+	return s.PurchaseIn(tenantID, storeID, productID, quantity, operatorID, refType, refID)
 }
 
 // Adjust adjusts inventory quantity (requires reason).
-func (s *Service) Adjust(storeID, productID int64, delta int, operatorID int64, remark string) error {
+func (s *Service) Adjust(tenantID, storeID, productID int64, delta int, operatorID int64, remark string) error {
 	if remark == "" {
 		return apperr.BadRequest("盘点调整必须填写原因")
 	}
 
-	inv, err := s.repo.GetInventory(storeID, productID)
+	inv, err := s.repo.GetInventory(tenantID, storeID, productID)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return apperr.NotFound("库存记录不存在")
@@ -178,7 +179,7 @@ func (s *Service) Adjust(storeID, productID int64, delta int, operatorID int64, 
 	inv.Quantity = newQty
 	inv.HasAlert = newQty <= inv.SafetyStock && inv.SafetyStock > 0
 
-	if err := s.repo.UpdateInventory(inv); err != nil {
+	if err := s.repo.UpdateInventory(tenantID, inv); err != nil {
 		return apperr.Internal(err)
 	}
 
@@ -188,11 +189,11 @@ func (s *Service) Adjust(storeID, productID int64, delta int, operatorID int64, 
 	}
 
 	tx := &StockTransaction{
-		StoreID: storeID, ProductID: productID, Type: TxAdjust,
+		TenantID: tenantID, StoreID: storeID, ProductID: productID, Type: TxAdjust,
 		Quantity: delta, BalanceAfter: newQty,
 		OperatorID: opID, Remark: remark,
 	}
-	return s.repo.CreateTransaction(tx)
+	return s.repo.CreateTransaction(tenantID, tx)
 }
 
 func itoa(n int) string {

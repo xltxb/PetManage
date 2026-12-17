@@ -5,19 +5,20 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// Repository defines the data access interface for members.
+// Repository defines the data access interface for members. Every method is
+// limited to one tenant.
 type Repository interface {
-	FindCustomerByID(id int64) (*Customer, error)
+	FindCustomerByID(tenantID, id int64) (*Customer, error)
 	// FindCustomerForUpdate loads a customer and locks the row until the
 	// surrounding transaction ends. Call it inside WithTx.
-	FindCustomerForUpdate(id int64) (*Customer, error)
+	FindCustomerForUpdate(tenantID, id int64) (*Customer, error)
 	// WithTx runs fn in a transaction (a savepoint when already in one).
 	WithTx(fn func(Repository) error) error
-	UpdateCustomer(c *Customer) error
-	CreateWalletTx(tx *WalletTransaction) error
-	CreatePointsTx(tx *PointsTransaction) error
-	GetTiers() ([]MembershipTier, error)
-	ListCustomers(storeID int64, keyword string, page, pageSize int) ([]Customer, int64, error)
+	UpdateCustomer(tenantID int64, c *Customer) error
+	CreateWalletTx(tenantID int64, tx *WalletTransaction) error
+	CreatePointsTx(tenantID int64, tx *PointsTransaction) error
+	GetTiers(tenantID int64) ([]MembershipTier, error)
+	ListCustomers(tenantID, storeID int64, keyword string, page, pageSize int) ([]Customer, int64, error)
 }
 
 type repo struct {
@@ -28,16 +29,16 @@ func NewRepository(db *gorm.DB) Repository {
 	return &repo{db: db}
 }
 
-func (r *repo) FindCustomerByID(id int64) (*Customer, error) {
+func (r *repo) FindCustomerByID(tenantID, id int64) (*Customer, error) {
 	var c Customer
-	err := r.db.Where("id = ? AND deleted_at IS NULL", id).First(&c).Error
+	err := r.db.Where("id = ? AND tenant_id = ? AND deleted_at IS NULL", id, tenantID).First(&c).Error
 	return &c, err
 }
 
-func (r *repo) FindCustomerForUpdate(id int64) (*Customer, error) {
+func (r *repo) FindCustomerForUpdate(tenantID, id int64) (*Customer, error) {
 	var c Customer
 	err := r.db.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("id = ? AND deleted_at IS NULL", id).First(&c).Error
+		Where("id = ? AND tenant_id = ? AND deleted_at IS NULL", id, tenantID).First(&c).Error
 	return &c, err
 }
 
@@ -47,8 +48,9 @@ func (r *repo) WithTx(fn func(Repository) error) error {
 	})
 }
 
-func (r *repo) UpdateCustomer(c *Customer) error {
-	return r.db.Model(&Customer{}).Where("id = ?", c.ID).Updates(customerUpdateFields(c)).Error
+func (r *repo) UpdateCustomer(tenantID int64, c *Customer) error {
+	return r.db.Model(&Customer{}).Where("id = ? AND tenant_id = ?", c.ID, tenantID).
+		Updates(customerUpdateFields(c)).Error
 }
 
 func customerUpdateFields(c *Customer) map[string]interface{} {
@@ -71,28 +73,30 @@ func customerUpdateFields(c *Customer) map[string]interface{} {
 	return fields
 }
 
-func (r *repo) CreateWalletTx(tx *WalletTransaction) error {
+func (r *repo) CreateWalletTx(tenantID int64, tx *WalletTransaction) error {
+	tx.TenantID = tenantID
 	return r.db.Create(tx).Error
 }
 
-func (r *repo) CreatePointsTx(tx *PointsTransaction) error {
+func (r *repo) CreatePointsTx(tenantID int64, tx *PointsTransaction) error {
+	tx.TenantID = tenantID
 	return r.db.Create(tx).Error
 }
 
-func (r *repo) GetTiers() ([]MembershipTier, error) {
+func (r *repo) GetTiers(tenantID int64) ([]MembershipTier, error) {
 	var tiers []MembershipTier
-	err := r.db.Order("sort ASC").Find(&tiers).Error
+	err := r.db.Where("tenant_id = ?", tenantID).Order("sort ASC").Find(&tiers).Error
 	return tiers, err
 }
 
-func (r *repo) ListCustomers(storeID int64, keyword string, page, pageSize int) ([]Customer, int64, error) {
+func (r *repo) ListCustomers(tenantID, storeID int64, keyword string, page, pageSize int) ([]Customer, int64, error) {
 	var list []Customer
 	var total int64
-	q := r.db.Where("deleted_at IS NULL")
+	q := r.db.Where("tenant_id = ? AND deleted_at IS NULL", tenantID)
 	if keyword != "" {
 		q = q.Where("name ILIKE ? OR phone ILIKE ?", "%"+keyword+"%", "%"+keyword+"%")
 	}
-	_ = storeID // global customers
+	_ = storeID // customers are shared by every store of the tenant
 	q.Model(&Customer{}).Count(&total)
 	offset := (page - 1) * pageSize
 	err := q.Order("created_at DESC").Offset(offset).Limit(pageSize).Find(&list).Error

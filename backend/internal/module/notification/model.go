@@ -4,12 +4,15 @@ import "time"
 
 // NotificationTemplate mirrors notification_templates.
 type NotificationTemplate struct {
-	ID      int64  `gorm:"primaryKey" json:"id"`
-	Code    string `gorm:"size:32" json:"code"`
-	Channel string `gorm:"size:16" json:"channel"`
-	Title   string `gorm:"size:128" json:"title"`
-	Content string `gorm:"type:text" json:"content"`
-	Status  int16  `json:"status"`
+	ID int64 `gorm:"primaryKey" json:"id"`
+	// TenantID is NULL for a platform default template and set for a
+	// tenant's own override of it.
+	TenantID *int64 `json:"-"`
+	Code     string `gorm:"size:32" json:"code"`
+	Channel  string `gorm:"size:16" json:"channel"`
+	Title    string `gorm:"size:128" json:"title"`
+	Content  string `gorm:"type:text" json:"content"`
+	Status   int16  `json:"status"`
 }
 
 func (NotificationTemplate) TableName() string { return "notification_templates" }
@@ -17,6 +20,7 @@ func (NotificationTemplate) TableName() string { return "notification_templates"
 // NotificationLog mirrors notification_logs.
 type NotificationLog struct {
 	ID           int64      `gorm:"primaryKey" json:"id"`
+	TenantID     int64      `json:"-"`
 	StoreID      int64      `json:"store_id"`
 	CustomerID   *int64     `json:"customer_id"`
 	TemplateCode string     `gorm:"size:32" json:"template_code"`
@@ -33,6 +37,7 @@ type NotificationLog struct {
 func (NotificationLog) TableName() string { return "notification_logs" }
 
 type VaccineDuePet struct {
+	TenantID   int64
 	StoreID    int64
 	CustomerID int64
 	PetID      int64

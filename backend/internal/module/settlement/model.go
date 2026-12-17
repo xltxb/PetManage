@@ -5,8 +5,9 @@ import "time"
 // Settlement mirrors the settlements table.
 type Settlement struct {
 	ID             int64      `gorm:"primaryKey" json:"id"`
+	TenantID       int64      `json:"-"`
 	StoreID        int64      `json:"store_id"`
-	Code           string     `gorm:"uniqueIndex;size:32" json:"code"`
+	Code           string     `gorm:"size:32" json:"code"` // unique per tenant
 	CustomerID     *int64     `json:"customer_id"`
 	BizType        string     `gorm:"size:16" json:"biz_type"`
 	Status         string     `gorm:"size:16;default:unpaid" json:"status"`
@@ -25,6 +26,7 @@ func (Settlement) TableName() string { return "settlements" }
 // SettlementItem mirrors settlement_items.
 type SettlementItem struct {
 	ID           int64  `gorm:"primaryKey" json:"id"`
+	TenantID     int64  `json:"-"`
 	SettlementID int64  `json:"settlement_id"`
 	SourceType   string `gorm:"size:16" json:"source_type"`
 	SourceID     int64  `json:"source_id"`
@@ -39,6 +41,7 @@ func (SettlementItem) TableName() string { return "settlement_items" }
 // Payment mirrors payments.
 type Payment struct {
 	ID           int64      `gorm:"primaryKey" json:"id"`
+	TenantID     int64      `json:"-"`
 	SettlementID int64      `json:"settlement_id"`
 	Method       string     `gorm:"size:16" json:"method"`
 	Amount       int64      `json:"amount"`

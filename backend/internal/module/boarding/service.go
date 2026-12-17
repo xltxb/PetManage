@@ -25,7 +25,7 @@ type Service struct {
 type TxRunner func(fn func(Repository, SettlementCreator) error) error
 
 type SettlementCreator interface {
-	Create(settlement.CreateSettlementRequest) (*settlement.Settlement, error)
+	Create(tenantID int64, req settlement.CreateSettlementRequest) (*settlement.Settlement, error)
 }
 
 type Option func(*Service)
@@ -85,16 +85,18 @@ func CalculateNights(checkIn, checkOut time.Time) int {
 	return nights
 }
 
-// CheckIn creates a boarding order and marks the room as occupied.
-// The room row is locked so two check-ins cannot take the same room.
-func (s *Service) CheckIn(req CheckInRequest) (*BoardingOrder, error) {
+// CheckIn creates a boarding order in tenantID and marks the room as occupied.
+// The room row is locked so two check-ins cannot take the same room. The
+// room must belong to the tenant and store, the customer to the tenant and
+// the pet to that customer; otherwise it fails as not found.
+func (s *Service) CheckIn(tenantID int64, req CheckInRequest) (*BoardingOrder, error) {
 	if req.PricePerNight <= 0 {
 		return nil, apperr.BadRequest("每晚价格必须大于0")
 	}
 
 	var order *BoardingOrder
 	err := s.repo.WithTx(func(r Repository) error {
-		room, err := r.FindRoomForUpdate(req.RoomID)
+		room, err := r.FindRoomForUpdate(tenantID, req.RoomID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return apperr.NotFound("笼位不存在")
@@ -108,6 +110,9 @@ func (s *Service) CheckIn(req CheckInRequest) (*BoardingOrder, error) {
 		if room.Status != RoomStatusFree {
 			return apperr.New(errcode.ResourceConflict, "该笼位不可用（当前状态: "+roomStatusLabel(room.Status)+"）")
 		}
+		if err := verifyCustomerAndPet(r, tenantID, req.CustomerID, req.PetID); err != nil {
+			return err
+		}
 
 		now := time.Now().UTC()
 		source := req.Source
@@ -116,6 +121,7 @@ func (s *Service) CheckIn(req CheckInRequest) (*BoardingOrder, error) {
 		}
 
 		order = &BoardingOrder{
+			TenantID:         tenantID,
 			StoreID:          req.StoreID,
 			CustomerID:       req.CustomerID,
 			PetID:            req.PetID,
@@ -129,12 +135,12 @@ func (s *Service) CheckIn(req CheckInRequest) (*BoardingOrder, error) {
 			ActualCheckIn:    &now,
 			Remark:           req.Remark,
 		}
-		if err := r.CreateOrder(order); err != nil {
+		if err := r.CreateOrder(tenantID, order); err != nil {
 			return apperr.Internal(err)
 		}
 
 		room.Status = RoomStatusOccupied
-		if err := r.UpdateRoom(room); err != nil {
+		if err := r.UpdateRoom(tenantID, room); err != nil {
 			return apperr.Internal(err)
 		}
 		return nil
@@ -145,11 +151,31 @@ func (s *Service) CheckIn(req CheckInRequest) (*BoardingOrder, error) {
 	return order, nil
 }
 
+// verifyCustomerAndPet checks that the customer belongs to the tenant and the
+// pet to that customer. Another tenant's rows read as missing.
+func verifyCustomerAndPet(r Repository, tenantID, customerID, petID int64) error {
+	ok, err := r.CustomerExists(tenantID, customerID)
+	if err != nil {
+		return apperr.Internal(err)
+	}
+	if !ok {
+		return apperr.NotFound("会员不存在")
+	}
+	ok, err = r.PetOfCustomerExists(tenantID, customerID, petID)
+	if err != nil {
+		return apperr.Internal(err)
+	}
+	if !ok {
+		return apperr.NotFound("宠物不存在")
+	}
+	return nil
+}
+
 // CheckOut completes a boarding order and calculates billing.
-func (s *Service) CheckOut(id, storeID int64) (*CheckOutResponse, error) {
+func (s *Service) CheckOut(tenantID, id, storeID int64) (*CheckOutResponse, error) {
 	var response CheckOutResponse
 	err := s.inTx(func(txRepo Repository, settlements SettlementCreator) error {
-		order, err := txRepo.FindOrderForUpdate(id, storeID)
+		order, err := txRepo.FindOrderForUpdate(tenantID, id, storeID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return apperr.NotFound("寄养订单不存在")
@@ -171,7 +197,7 @@ func (s *Service) CheckOut(id, storeID int64) (*CheckOutResponse, error) {
 		order.TotalAmount = &totalAmount
 
 		if settlements != nil {
-			created, err := settlements.Create(settlement.CreateSettlementRequest{
+			created, err := settlements.Create(tenantID, settlement.CreateSettlementRequest{
 				StoreID:    order.StoreID,
 				CustomerID: order.CustomerID,
 				BizType:    settlement.BizBoarding,
@@ -189,16 +215,16 @@ func (s *Service) CheckOut(id, storeID int64) (*CheckOutResponse, error) {
 			order.SettlementID = &created.ID
 		}
 
-		if err := txRepo.UpdateOrder(order); err != nil {
+		if err := txRepo.UpdateOrder(tenantID, order); err != nil {
 			return apperr.Internal(err)
 		}
 
 		// Mark room as cleaning
 		if order.RoomID != nil {
-			room, err := txRepo.FindRoomForUpdate(*order.RoomID)
+			room, err := txRepo.FindRoomForUpdate(tenantID, *order.RoomID)
 			if err == nil {
 				room.Status = RoomStatusCleaning
-				if err := txRepo.UpdateRoom(room); err != nil {
+				if err := txRepo.UpdateRoom(tenantID, room); err != nil {
 					return apperr.Internal(err)
 				}
 			}
@@ -220,14 +246,14 @@ func (s *Service) CheckOut(id, storeID int64) (*CheckOutResponse, error) {
 	return &response, nil
 }
 
-func (s *Service) Cancel(id, storeID, operatorID int64, reason string) error {
+func (s *Service) Cancel(tenantID, id, storeID, operatorID int64, reason string) error {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return apperr.BadRequest("异常取消必须填写原因")
 	}
 
 	err := s.repo.WithTx(func(txRepo Repository) error {
-		order, err := txRepo.FindOrderForUpdate(id, storeID)
+		order, err := txRepo.FindOrderForUpdate(tenantID, id, storeID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return apperr.NotFound("寄养订单不存在")
@@ -246,15 +272,15 @@ func (s *Service) Cancel(id, storeID, operatorID int64, reason string) error {
 			order.Remark += "\n异常取消: " + reason
 		}
 
-		if err := txRepo.UpdateOrder(order); err != nil {
+		if err := txRepo.UpdateOrder(tenantID, order); err != nil {
 			return apperr.Internal(err)
 		}
 
 		if order.RoomID != nil {
-			room, err := txRepo.FindRoomForUpdate(*order.RoomID)
+			room, err := txRepo.FindRoomForUpdate(tenantID, *order.RoomID)
 			if err == nil {
 				room.Status = RoomStatusFree
-				if err := txRepo.UpdateRoom(room); err != nil {
+				if err := txRepo.UpdateRoom(tenantID, room); err != nil {
 					return apperr.Internal(err)
 				}
 			}
@@ -272,8 +298,8 @@ func (s *Service) Cancel(id, storeID, operatorID int64, reason string) error {
 }
 
 // LogCare records a care task for a boarding order.
-func (s *Service) LogCare(orderID, storeID int64, task, status, note string, operatorID int64) error {
-	order, err := s.repo.FindOrderByID(orderID, storeID)
+func (s *Service) LogCare(tenantID, orderID, storeID int64, task, status, note string, operatorID int64) error {
+	order, err := s.repo.FindOrderByID(tenantID, orderID, storeID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return apperr.NotFound("寄养订单不存在")
@@ -297,6 +323,7 @@ func (s *Service) LogCare(orderID, storeID int64, task, status, note string, ope
 	}
 
 	cl := &CareLog{
+		TenantID:        tenantID,
 		BoardingOrderID: orderID,
 		StoreID:         storeID,
 		Task:            task,
@@ -307,17 +334,24 @@ func (s *Service) LogCare(orderID, storeID int64, task, status, note string, ope
 		LogDate:         time.Now().UTC(),
 	}
 
-	return s.repo.CreateCareLog(cl)
+	return s.repo.CreateCareLog(tenantID, cl)
 }
 
-// GetOrder returns a boarding order by ID with store validation.
-func (s *Service) GetOrder(id, storeID int64) (*BoardingOrder, error) {
-	return s.repo.FindOrderByID(id, storeID)
+// GetOrder returns a boarding order by ID with tenant and store validation.
+func (s *Service) GetOrder(tenantID, id, storeID int64) (*BoardingOrder, error) {
+	order, err := s.repo.FindOrderByID(tenantID, id, storeID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, apperr.NotFound("寄养订单不存在")
+		}
+		return nil, apperr.Internal(err)
+	}
+	return order, nil
 }
 
 // ListOrders returns paginated boarding orders for a store.
-func (s *Service) ListOrders(storeID int64, status string, page, pageSize int) ([]BoardingOrderView, int64, error) {
-	orders, total, err := s.repo.ListOrders(storeID, status, page, pageSize)
+func (s *Service) ListOrders(tenantID, storeID int64, status string, page, pageSize int) ([]BoardingOrderView, int64, error) {
+	orders, total, err := s.repo.ListOrders(tenantID, storeID, status, page, pageSize)
 	if err != nil {
 		return nil, 0, apperr.Internal(err)
 	}
@@ -331,15 +365,15 @@ func (s *Service) ListOrders(storeID int64, status string, page, pageSize int) (
 			roomIDs = append(roomIDs, *o.RoomID)
 		}
 	}
-	customers, err := s.repo.CustomerNames(customerIDs)
+	customers, err := s.repo.CustomerNames(tenantID, customerIDs)
 	if err != nil {
 		return nil, 0, apperr.Internal(err)
 	}
-	pets, err := s.repo.PetNames(petIDs)
+	pets, err := s.repo.PetNames(tenantID, petIDs)
 	if err != nil {
 		return nil, 0, apperr.Internal(err)
 	}
-	rooms, err := s.repo.RoomCodes(roomIDs)
+	rooms, err := s.repo.RoomCodes(tenantID, roomIDs)
 	if err != nil {
 		return nil, 0, apperr.Internal(err)
 	}
@@ -355,8 +389,8 @@ func (s *Service) ListOrders(storeID int64, status string, page, pageSize int) (
 }
 
 // ListRooms returns the store's rooms for the check-in form.
-func (s *Service) ListRooms(storeID int64) ([]RoomOption, error) {
-	rooms, err := s.repo.ListRooms(storeID)
+func (s *Service) ListRooms(tenantID, storeID int64) ([]RoomOption, error) {
+	rooms, err := s.repo.ListRooms(tenantID, storeID)
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
@@ -367,14 +401,14 @@ func (s *Service) ListRooms(storeID int64) ([]RoomOption, error) {
 }
 
 // GetCareLogs returns today's care logs for an order in storeID.
-func (s *Service) GetCareLogs(orderID, storeID int64) ([]CareLog, error) {
-	if _, err := s.repo.FindOrderByID(orderID, storeID); err != nil {
+func (s *Service) GetCareLogs(tenantID, orderID, storeID int64) ([]CareLog, error) {
+	if _, err := s.repo.FindOrderByID(tenantID, orderID, storeID); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, apperr.NotFound("寄养订单不存在")
 		}
 		return nil, apperr.Internal(err)
 	}
-	return s.repo.FindCareLogs(orderID, time.Now())
+	return s.repo.FindCareLogs(tenantID, orderID, time.Now())
 }
 
 func roomStatusLabel(s string) string {

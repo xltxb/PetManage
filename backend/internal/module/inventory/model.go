@@ -5,6 +5,7 @@ import "time"
 // InventoryItem mirrors the inventory table.
 type InventoryItem struct {
 	ID          int64     `gorm:"primaryKey" json:"id"`
+	TenantID    int64     `json:"-"`
 	StoreID     int64     `json:"store_id"`
 	ProductID   int64     `json:"product_id"`
 	Quantity    int       `json:"quantity"`
@@ -18,6 +19,7 @@ func (InventoryItem) TableName() string { return "inventory" }
 // StockTransaction mirrors stock_transactions.
 type StockTransaction struct {
 	ID           int64     `gorm:"primaryKey" json:"id"`
+	TenantID     int64     `json:"-"`
 	StoreID      int64     `json:"store_id"`
 	ProductID    int64     `json:"product_id"`
 	Type         string    `gorm:"size:16" json:"type"`
