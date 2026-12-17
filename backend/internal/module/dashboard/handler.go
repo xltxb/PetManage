@@ -4,6 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"pawprint/backend/internal/pkg/apperr"
+	"pawprint/backend/internal/pkg/authctx"
 	"pawprint/backend/internal/pkg/response"
 )
 
@@ -18,17 +19,13 @@ func NewHandler(svc *Service) *Handler {
 
 // GetSummary handles GET /api/v1/dashboard/summary.
 func (h *Handler) GetSummary(c *gin.Context) {
-	storeID, exists := c.Get("current_store_id")
-	if !exists {
-		// Fallback: try store_id from JWT
-		storeID, exists = c.Get("store_id")
-		if !exists {
-			response.Error(c, apperr.BadRequest("缺少门店信息"))
-			return
-		}
+	storeID := authctx.StoreID(c)
+	if storeID <= 0 {
+		response.Error(c, apperr.BadRequest("缺少门店信息"))
+		return
 	}
 
-	summary, err := h.svc.GetSummary(storeID.(int64))
+	summary, err := h.svc.GetSummary(authctx.TenantID(c), storeID)
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return

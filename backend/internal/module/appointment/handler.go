@@ -29,11 +29,10 @@ func (h *Handler) Create(c *gin.Context) {
 		return
 	}
 
-	storeID, _ := c.Get("current_store_id")
-	req.StoreID = storeID.(int64)
+	req.StoreID = authctx.StoreID(c)
 	req.CreatedBy = authctx.UserID(c)
 
-	a, err := h.svc.Create(req)
+	a, err := h.svc.Create(authctx.TenantID(c), req)
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -49,9 +48,7 @@ func (h *Handler) Get(c *gin.Context) {
 		return
 	}
 
-	storeID, _ := c.Get("current_store_id")
-
-	a, err := h.svc.GetView(id, storeID.(int64))
+	a, err := h.svc.GetView(authctx.TenantID(c), id, authctx.StoreID(c))
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -61,13 +58,12 @@ func (h *Handler) Get(c *gin.Context) {
 
 // List handles GET /api/v1/appointments.
 func (h *Handler) List(c *gin.Context) {
-	storeID, _ := c.Get("current_store_id")
 	page, pageSize := pagination.Parse(c)
 
 	var req ListRequest
 	_ = c.ShouldBindQuery(&req) // ignore binding errors for optional params
 
-	list, total, err := h.svc.List(storeID.(int64), req.Status, req.DateFrom, req.DateTo, page, pageSize)
+	list, total, err := h.svc.List(authctx.TenantID(c), authctx.StoreID(c), req.Status, req.DateFrom, req.DateTo, page, pageSize)
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -89,8 +85,7 @@ func (h *Handler) WeekSchedule(c *gin.Context) {
 		return
 	}
 
-	storeID, _ := c.Get("current_store_id")
-	schedule, err := h.svc.GetWeekSchedule(storeID.(int64), stationID, weekStart)
+	schedule, err := h.svc.GetWeekSchedule(authctx.TenantID(c), authctx.StoreID(c), stationID, weekStart)
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -112,9 +107,7 @@ func (h *Handler) Transition(c *gin.Context) {
 		return
 	}
 
-	storeID, _ := c.Get("current_store_id")
-
-	if err := h.svc.Transition(id, storeID.(int64), req.Action); err != nil {
+	if err := h.svc.Transition(authctx.TenantID(c), id, authctx.StoreID(c), req.Action); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -134,9 +127,7 @@ func (h *Handler) Cancel(c *gin.Context) {
 	}
 	_ = c.ShouldBindJSON(&req)
 
-	storeID, _ := c.Get("current_store_id")
-
-	if err := h.svc.Transition(id, storeID.(int64), ActionCancel); err != nil {
+	if err := h.svc.Transition(authctx.TenantID(c), id, authctx.StoreID(c), ActionCancel); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -160,9 +151,7 @@ func (h *Handler) AvailableSlots(c *gin.Context) {
 		return
 	}
 
-	storeID, _ := c.Get("current_store_id")
-
-	slots, err := h.svc.GetAvailableSlots(storeID.(int64), stationID, date)
+	slots, err := h.svc.GetAvailableSlots(authctx.TenantID(c), authctx.StoreID(c), stationID, date)
 	if err != nil {
 		response.Error(c, apperr.Internal(err))
 		return
@@ -172,8 +161,7 @@ func (h *Handler) AvailableSlots(c *gin.Context) {
 
 // ServiceOfferings handles GET /api/v1/appointments/service-offerings.
 func (h *Handler) ServiceOfferings(c *gin.Context) {
-	storeID, _ := c.Get("current_store_id")
-	list, err := h.svc.ListServiceOfferings(storeID.(int64))
+	list, err := h.svc.ListServiceOfferings(authctx.TenantID(c), authctx.StoreID(c))
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -183,8 +171,7 @@ func (h *Handler) ServiceOfferings(c *gin.Context) {
 
 // Stations handles GET /api/v1/appointments/stations.
 func (h *Handler) Stations(c *gin.Context) {
-	storeID, _ := c.Get("current_store_id")
-	list, err := h.svc.ListStations(storeID.(int64))
+	list, err := h.svc.ListStations(authctx.TenantID(c), authctx.StoreID(c))
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return

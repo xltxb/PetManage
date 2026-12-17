@@ -1,9 +1,13 @@
 package member
 
 import (
+	"errors"
+	"net/http"
 	"testing"
 
 	"gorm.io/gorm"
+
+	"pawprint/backend/internal/pkg/apperr"
 )
 
 type mockRepo struct {
@@ -21,37 +25,58 @@ func newMockRepo() *mockRepo {
 		customers:  make(map[int64]*Customer),
 		nextCustID: 1,
 		tiers: []MembershipTier{
-			{ID: 1, Code: "normal", Name: "普通会员", MinTotalSpend: 0, DiscountRate: 100, PointsRate: 1.0, Sort: 0},
-			{ID: 2, Code: "silver", Name: "银卡会员", MinTotalSpend: 200000, DiscountRate: 98, PointsRate: 1.0, Sort: 1},
-			{ID: 3, Code: "gold", Name: "金卡会员", MinTotalSpend: 800000, DiscountRate: 95, PointsRate: 1.5, Sort: 2},
-			{ID: 4, Code: "diamond", Name: "黑钻会员", MinTotalSpend: 2000000, DiscountRate: 90, PointsRate: 2.0, Sort: 3},
+			{ID: 1, TenantID: 1, Code: "normal", Name: "普通会员", MinTotalSpend: 0, DiscountRate: 100, PointsRate: 1.0, Sort: 0},
+			{ID: 2, TenantID: 1, Code: "silver", Name: "银卡会员", MinTotalSpend: 200000, DiscountRate: 98, PointsRate: 1.0, Sort: 1},
+			{ID: 3, TenantID: 1, Code: "gold", Name: "金卡会员", MinTotalSpend: 800000, DiscountRate: 95, PointsRate: 1.5, Sort: 2},
+			{ID: 4, TenantID: 1, Code: "diamond", Name: "黑钻会员", MinTotalSpend: 2000000, DiscountRate: 90, PointsRate: 2.0, Sort: 3},
 		},
 	}
 }
 
-func (m *mockRepo) FindCustomerByID(id int64) (*Customer, error) {
+func (m *mockRepo) FindCustomerByID(tenantID, id int64) (*Customer, error) {
 	c, ok := m.customers[id]
-	if !ok {
+	if !ok || c.TenantID != tenantID {
 		return nil, gorm.ErrRecordNotFound
 	}
 	return c, m.findErr
 }
-func (m *mockRepo) FindCustomerForUpdate(id int64) (*Customer, error) {
-	return m.FindCustomerByID(id)
+func (m *mockRepo) FindCustomerForUpdate(tenantID, id int64) (*Customer, error) {
+	return m.FindCustomerByID(tenantID, id)
 }
 func (m *mockRepo) WithTx(fn func(Repository) error) error { return fn(m) }
-func (m *mockRepo) UpdateCustomer(c *Customer) error       { m.customers[c.ID] = c; return nil }
-func (m *mockRepo) CreateWalletTx(tx *WalletTransaction) error {
+func (m *mockRepo) UpdateCustomer(tenantID int64, c *Customer) error {
+	if existing, ok := m.customers[c.ID]; ok && existing.TenantID == tenantID {
+		m.customers[c.ID] = c
+	}
+	return nil
+}
+func (m *mockRepo) CreateWalletTx(tenantID int64, tx *WalletTransaction) error {
+	tx.TenantID = tenantID
 	m.txLogs = append(m.txLogs, *tx)
 	return nil
 }
-func (m *mockRepo) CreatePointsTx(tx *PointsTransaction) error {
+func (m *mockRepo) CreatePointsTx(tenantID int64, tx *PointsTransaction) error {
+	tx.TenantID = tenantID
 	m.ptsLogs = append(m.ptsLogs, *tx)
 	return nil
 }
-func (m *mockRepo) GetTiers() ([]MembershipTier, error) { return m.tiers, nil }
-func (m *mockRepo) ListCustomers(storeID int64, keyword string, page, pageSize int) ([]Customer, int64, error) {
-	return nil, 0, nil
+func (m *mockRepo) GetTiers(tenantID int64) ([]MembershipTier, error) {
+	var out []MembershipTier
+	for _, t := range m.tiers {
+		if t.TenantID == tenantID {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+func (m *mockRepo) ListCustomers(tenantID, storeID int64, keyword string, page, pageSize int) ([]Customer, int64, error) {
+	var out []Customer
+	for _, c := range m.customers {
+		if c.TenantID == tenantID {
+			out = append(out, *c)
+		}
+	}
+	return out, int64(len(out)), nil
 }
 
 type fakeSettingsProvider struct {
@@ -59,7 +84,7 @@ type fakeSettingsProvider struct {
 	err      error
 }
 
-func (f fakeSettingsProvider) GetAll(storeID int64) (map[string]interface{}, error) {
+func (f fakeSettingsProvider) GetAll(tenantID, storeID int64) (map[string]interface{}, error) {
 	return f.settings, f.err
 }
 
@@ -67,10 +92,10 @@ func (f fakeSettingsProvider) GetAll(storeID int64) (map[string]interface{}, err
 
 func TestRecharge(t *testing.T) {
 	repo := newMockRepo()
-	repo.customers[1] = &Customer{ID: 1, Name: "刘思远", WalletBalance: 0, TierID: 2}
+	repo.customers[1] = &Customer{ID: 1, TenantID: 1, Name: "刘思远", WalletBalance: 0, TierID: 2}
 	svc := NewService(repo)
 
-	err := svc.Recharge(1, 50000, 1, 3, "现金充值")
+	err := svc.Recharge(1, 1, 50000, 1, 3, "现金充值")
 	if err != nil {
 		t.Fatalf("Recharge() error: %v", err)
 	}
@@ -87,10 +112,10 @@ func TestRecharge(t *testing.T) {
 
 func TestWalletConsume(t *testing.T) {
 	repo := newMockRepo()
-	repo.customers[1] = &Customer{ID: 1, WalletBalance: 50000, TierID: 2}
+	repo.customers[1] = &Customer{ID: 1, TenantID: 1, WalletBalance: 50000, TierID: 2}
 	svc := NewService(repo)
 
-	err := svc.WalletConsume(1, 26800, 1, 3, "消费")
+	err := svc.WalletConsume(1, 1, 26800, 1, 3, "消费")
 	if err != nil {
 		t.Fatalf("WalletConsume() error: %v", err)
 	}
@@ -101,10 +126,10 @@ func TestWalletConsume(t *testing.T) {
 
 func TestWalletConsumeInsufficient(t *testing.T) {
 	repo := newMockRepo()
-	repo.customers[1] = &Customer{ID: 1, WalletBalance: 10000, TierID: 2}
+	repo.customers[1] = &Customer{ID: 1, TenantID: 1, WalletBalance: 10000, TierID: 2}
 	svc := NewService(repo)
 
-	err := svc.WalletConsume(1, 26800, 1, 3, "消费")
+	err := svc.WalletConsume(1, 1, 26800, 1, 3, "消费")
 	if err == nil {
 		t.Fatal("expected insufficient wallet error")
 	}
@@ -112,10 +137,10 @@ func TestWalletConsumeInsufficient(t *testing.T) {
 
 func TestWalletAdjustRequiresReason(t *testing.T) {
 	repo := newMockRepo()
-	repo.customers[1] = &Customer{ID: 1, WalletBalance: 50000}
+	repo.customers[1] = &Customer{ID: 1, TenantID: 1, WalletBalance: 50000}
 	svc := NewService(repo)
 
-	err := svc.WalletAdjust(1, 10000, 1, 3, "")
+	err := svc.WalletAdjust(1, 1, 10000, 1, 3, "")
 	if err == nil {
 		t.Fatal("expected error for adjust without reason")
 	}
@@ -126,10 +151,10 @@ func TestWalletAdjustRequiresReason(t *testing.T) {
 func TestEarnPoints(t *testing.T) {
 	repo := newMockRepo()
 	// Gold tier: points_rate = 1.5
-	repo.customers[1] = &Customer{ID: 1, PointsBalance: 0, TierID: 3, TotalSpend: 800000}
+	repo.customers[1] = &Customer{ID: 1, TenantID: 1, PointsBalance: 0, TierID: 3, TotalSpend: 800000}
 	svc := NewService(repo)
 
-	pts, err := svc.EarnPoints(1, 20000, 1, 3, "settlement", 100)
+	pts, err := svc.EarnPoints(1, 1, 20000, 1, 3, "settlement", 100)
 	if err != nil {
 		t.Fatalf("EarnPoints() error: %v", err)
 	}
@@ -144,7 +169,7 @@ func TestEarnPoints(t *testing.T) {
 
 func TestEarnPointsUsesConfiguredPointsRule(t *testing.T) {
 	repo := newMockRepo()
-	repo.customers[1] = &Customer{ID: 1, PointsBalance: 0, TierID: 3, TotalSpend: 800000}
+	repo.customers[1] = &Customer{ID: 1, TenantID: 1, PointsBalance: 0, TierID: 3, TotalSpend: 800000}
 	svc := NewService(repo, WithSettings(fakeSettingsProvider{
 		settings: map[string]interface{}{
 			"points.rule": map[string]interface{}{
@@ -155,7 +180,7 @@ func TestEarnPointsUsesConfiguredPointsRule(t *testing.T) {
 		},
 	}))
 
-	pts, err := svc.EarnPoints(1, 20000, 1, 3, "settlement", 100)
+	pts, err := svc.EarnPoints(1, 1, 20000, 1, 3, "settlement", 100)
 	if err != nil {
 		t.Fatalf("EarnPoints() error: %v", err)
 	}
@@ -169,10 +194,10 @@ func TestEarnPointsUsesConfiguredPointsRule(t *testing.T) {
 
 func TestReverseSettlementDeductsEarnedPoints(t *testing.T) {
 	repo := newMockRepo()
-	repo.customers[1] = &Customer{ID: 1, PointsBalance: 300, TierID: 3, TotalSpend: 820000}
+	repo.customers[1] = &Customer{ID: 1, TenantID: 1, PointsBalance: 300, TierID: 3, TotalSpend: 820000}
 	svc := NewService(repo)
 
-	err := svc.ReverseSettlement(1, 20000, 1, 9, 100)
+	err := svc.ReverseSettlement(1, 1, 20000, 1, 9, 100)
 	if err != nil {
 		t.Fatalf("ReverseSettlement() error: %v", err)
 	}
@@ -192,7 +217,7 @@ func TestReverseSettlementDeductsEarnedPoints(t *testing.T) {
 
 func TestReverseSettlementUsesConfiguredPointsRule(t *testing.T) {
 	repo := newMockRepo()
-	repo.customers[1] = &Customer{ID: 1, PointsBalance: 400, TierID: 3, TotalSpend: 820000}
+	repo.customers[1] = &Customer{ID: 1, TenantID: 1, PointsBalance: 400, TierID: 3, TotalSpend: 820000}
 	svc := NewService(repo, WithSettings(fakeSettingsProvider{
 		settings: map[string]interface{}{
 			"points.rule": map[string]interface{}{
@@ -203,7 +228,7 @@ func TestReverseSettlementUsesConfiguredPointsRule(t *testing.T) {
 		},
 	}))
 
-	err := svc.ReverseSettlement(1, 20000, 1, 9, 100)
+	err := svc.ReverseSettlement(1, 1, 20000, 1, 9, 100)
 	if err != nil {
 		t.Fatalf("ReverseSettlement() error: %v", err)
 	}
@@ -223,11 +248,11 @@ func TestReverseSettlementUsesConfiguredPointsRule(t *testing.T) {
 func TestTierUpgrade(t *testing.T) {
 	repo := newMockRepo()
 	// total_spend close to gold threshold (800000)
-	repo.customers[1] = &Customer{ID: 1, TierID: 2, TotalSpend: 790000, WalletBalance: 100000}
+	repo.customers[1] = &Customer{ID: 1, TenantID: 1, TierID: 2, TotalSpend: 790000, WalletBalance: 100000}
 	svc := NewService(repo)
 
 	// After adding 20000, total_spend = 810000 > 800000 → gold
-	upgraded, newTier := svc.CheckTierUpgrade(1, 810000)
+	upgraded, newTier := svc.CheckTierUpgrade(1, 1, 810000)
 	if !upgraded {
 		t.Fatal("expected tier upgrade")
 	}
@@ -238,11 +263,11 @@ func TestTierUpgrade(t *testing.T) {
 
 func TestNoDowngrade(t *testing.T) {
 	repo := newMockRepo()
-	repo.customers[1] = &Customer{ID: 1, TierID: 3, TotalSpend: 900000} // already gold
+	repo.customers[1] = &Customer{ID: 1, TenantID: 1, TierID: 3, TotalSpend: 900000} // already gold
 	svc := NewService(repo)
 
 	// Total spend stays below diamond threshold — stays gold
-	upgraded, _ := svc.CheckTierUpgrade(1, 900000)
+	upgraded, _ := svc.CheckTierUpgrade(1, 1, 900000)
 	if upgraded {
 		t.Error("should not upgrade (already at highest for spend)")
 	}
@@ -251,10 +276,10 @@ func TestNoDowngrade(t *testing.T) {
 func TestRechargeRejectsNonPositiveAmount(t *testing.T) {
 	for _, amount := range []int64{0, -10000} {
 		repo := newMockRepo()
-		repo.customers[1] = &Customer{ID: 1, WalletBalance: 20000, TierID: 2}
+		repo.customers[1] = &Customer{ID: 1, TenantID: 1, WalletBalance: 20000, TierID: 2}
 		svc := NewService(repo)
 
-		if err := svc.Recharge(1, amount, 1, 3, ""); err == nil {
+		if err := svc.Recharge(1, 1, amount, 1, 3, ""); err == nil {
 			t.Fatalf("Recharge(%d) should fail", amount)
 		}
 		if repo.customers[1].WalletBalance != 20000 {
@@ -265,10 +290,10 @@ func TestRechargeRejectsNonPositiveAmount(t *testing.T) {
 
 func TestWalletConsumeRejectsNegativeAmount(t *testing.T) {
 	repo := newMockRepo()
-	repo.customers[1] = &Customer{ID: 1, WalletBalance: 20000, TierID: 2}
+	repo.customers[1] = &Customer{ID: 1, TenantID: 1, WalletBalance: 20000, TierID: 2}
 	svc := NewService(repo)
 
-	if err := svc.WalletConsume(1, -5000, 1, 3, "负数消费"); err == nil {
+	if err := svc.WalletConsume(1, 1, -5000, 1, 3, "负数消费"); err == nil {
 		t.Fatal("negative consume should fail")
 	}
 	if repo.customers[1].WalletBalance != 20000 {
@@ -278,10 +303,10 @@ func TestWalletConsumeRejectsNegativeAmount(t *testing.T) {
 
 func TestWalletRefundCreditsWalletWithLedgerEntry(t *testing.T) {
 	repo := newMockRepo()
-	repo.customers[1] = &Customer{ID: 1, WalletBalance: 5000, TierID: 2}
+	repo.customers[1] = &Customer{ID: 1, TenantID: 1, WalletBalance: 5000, TierID: 2}
 	svc := NewService(repo)
 
-	if err := svc.WalletRefund(1, 20000, 1, 9, 100, "退款"); err != nil {
+	if err := svc.WalletRefund(1, 1, 20000, 1, 9, 100, "退款"); err != nil {
 		t.Fatalf("WalletRefund error = %v", err)
 	}
 	if got := repo.customers[1].WalletBalance; got != 25000 {
@@ -298,10 +323,10 @@ func TestWalletRefundCreditsWalletWithLedgerEntry(t *testing.T) {
 
 func TestWalletAdjustCannotGoNegative(t *testing.T) {
 	repo := newMockRepo()
-	repo.customers[1] = &Customer{ID: 1, WalletBalance: 5000, TierID: 2}
+	repo.customers[1] = &Customer{ID: 1, TenantID: 1, WalletBalance: 5000, TierID: 2}
 	svc := NewService(repo)
 
-	if err := svc.WalletAdjust(1, -6000, 1, 3, "盘点"); err == nil {
+	if err := svc.WalletAdjust(1, 1, -6000, 1, 3, "盘点"); err == nil {
 		t.Fatal("adjust below zero should fail")
 	}
 	if repo.customers[1].WalletBalance != 5000 || len(repo.txLogs) != 0 {
@@ -312,10 +337,124 @@ func TestWalletAdjustCannotGoNegative(t *testing.T) {
 func TestEarnPointsWithNoTiersDoesNotPanic(t *testing.T) {
 	repo := newMockRepo()
 	repo.tiers = nil
-	repo.customers[1] = &Customer{ID: 1, TierID: 2}
+	repo.customers[1] = &Customer{ID: 1, TenantID: 1, TierID: 2}
 	svc := NewService(repo)
 
-	if _, err := svc.EarnPoints(1, 20000, 1, 3, "settlement", 100); err != nil {
+	if _, err := svc.EarnPoints(1, 1, 20000, 1, 3, "settlement", 100); err != nil {
 		t.Fatalf("EarnPoints error = %v", err)
+	}
+}
+
+// --- Tenant isolation tests ---
+
+type recordingSettingsProvider struct {
+	tenantID, storeID int64
+}
+
+func (r *recordingSettingsProvider) GetAll(tenantID, storeID int64) (map[string]interface{}, error) {
+	r.tenantID, r.storeID = tenantID, storeID
+	return map[string]interface{}{}, nil
+}
+
+func TestOtherTenantCustomerIsNotFound(t *testing.T) {
+	repo := newMockRepo()
+	repo.customers[7] = &Customer{ID: 7, TenantID: 2, WalletBalance: 50000, PointsBalance: 100, TierID: 2}
+	svc := NewService(repo)
+
+	_, err := svc.GetCustomer(1, 7)
+	var ae *apperr.AppError
+	if !errors.As(err, &ae) || ae.HTTPStatus != http.StatusNotFound {
+		t.Fatalf("GetCustomer across tenants err = %v, want not found", err)
+	}
+	_, errMissing := svc.GetCustomer(1, 999)
+	if errMissing == nil || errMissing.Error() != err.Error() {
+		t.Fatalf("other tenant's customer must look like a missing one: %v vs %v", err, errMissing)
+	}
+
+	for name, call := range map[string]func() error{
+		"Recharge":      func() error { return svc.Recharge(1, 7, 1000, 1, 3, "") },
+		"WalletConsume": func() error { return svc.WalletConsume(1, 7, 1000, 1, 3, "") },
+		"WalletRefund":  func() error { return svc.WalletRefund(1, 7, 1000, 1, 3, 100, "") },
+		"WalletAdjust":  func() error { return svc.WalletAdjust(1, 7, 1000, 1, 3, "盘点") },
+	} {
+		err := call()
+		if !errors.As(err, &ae) || ae.HTTPStatus != http.StatusNotFound {
+			t.Fatalf("%s across tenants err = %v, want not found", name, err)
+		}
+	}
+
+	if pts, err := svc.EarnPoints(1, 7, 20000, 1, 3, "settlement", 100); err != nil || pts != 0 {
+		t.Fatalf("EarnPoints across tenants = %d, %v; want silent skip", pts, err)
+	}
+	if err := svc.ApplyPaidSpend(1, 7, 20000, 1, 3, "settlement", 100); err != nil {
+		t.Fatalf("ApplyPaidSpend across tenants err = %v", err)
+	}
+	if err := svc.ReverseSettlement(1, 7, 20000, 1, 3, 100); err != nil {
+		t.Fatalf("ReverseSettlement across tenants err = %v", err)
+	}
+	if upgraded, _ := svc.CheckTierUpgrade(1, 7, 99999999); upgraded {
+		t.Fatal("CheckTierUpgrade must not touch another tenant's customer")
+	}
+
+	c := repo.customers[7]
+	if c.WalletBalance != 50000 || c.PointsBalance != 100 || c.TotalSpend != 0 || c.TierID != 2 {
+		t.Fatalf("other tenant's customer changed: %#v", c)
+	}
+	if len(repo.txLogs) != 0 || len(repo.ptsLogs) != 0 {
+		t.Fatalf("ledger rows written across tenants: wallet=%d points=%d", len(repo.txLogs), len(repo.ptsLogs))
+	}
+
+	list, total, err := svc.ListCustomers(1, 0, "", 1, 20)
+	if err != nil || total != 0 || len(list) != 0 {
+		t.Fatalf("ListCustomers(tenant 1) = %v, %d, %v; want empty", list, total, err)
+	}
+}
+
+func TestTierUpgradeUsesOwnTenantTiers(t *testing.T) {
+	repo := newMockRepo()
+	repo.tiers = append(repo.tiers,
+		MembershipTier{ID: 11, TenantID: 2, Code: "t2-basic", MinTotalSpend: 0, PointsRate: 1, Sort: 0},
+		MembershipTier{ID: 12, TenantID: 2, Code: "t2-vip", MinTotalSpend: 100000, PointsRate: 3, Sort: 1},
+	)
+	repo.customers[7] = &Customer{ID: 7, TenantID: 2, TierID: 11}
+	svc := NewService(repo)
+
+	// 900000 would be gold in tenant 1, but tenant 2 only has t2-vip.
+	if err := svc.ApplyPaidSpend(2, 7, 900000, 1, 3, "settlement", 100); err != nil {
+		t.Fatalf("ApplyPaidSpend error = %v", err)
+	}
+	if repo.customers[7].TierID != 12 {
+		t.Fatalf("tier = %d, want tenant 2's t2-vip (12)", repo.customers[7].TierID)
+	}
+
+	pts, err := svc.EarnPoints(2, 7, 10000, 1, 3, "settlement", 100)
+	if err != nil {
+		t.Fatalf("EarnPoints error = %v", err)
+	}
+	if pts != 300 { // 100 yuan * tenant 2 vip rate 3
+		t.Fatalf("points = %d, want 300", pts)
+	}
+	if len(repo.ptsLogs) != 1 || repo.ptsLogs[0].TenantID != 2 {
+		t.Fatalf("points tx = %#v, want tenant 2", repo.ptsLogs)
+	}
+}
+
+func TestLedgerRowsAndSettingsCarryTenant(t *testing.T) {
+	repo := newMockRepo()
+	repo.customers[1] = &Customer{ID: 1, TenantID: 1, TierID: 2}
+	settings := &recordingSettingsProvider{}
+	svc := NewService(repo, WithSettings(settings))
+
+	if err := svc.Recharge(1, 1, 5000, 3, 9, ""); err != nil {
+		t.Fatalf("Recharge error = %v", err)
+	}
+	if repo.txLogs[0].TenantID != 1 {
+		t.Fatalf("wallet tx tenant = %d, want 1", repo.txLogs[0].TenantID)
+	}
+	if _, err := svc.EarnPoints(1, 1, 10000, 3, 9, "settlement", 1); err != nil {
+		t.Fatalf("EarnPoints error = %v", err)
+	}
+	if settings.tenantID != 1 || settings.storeID != 3 {
+		t.Fatalf("settings read for tenant %d store %d, want 1/3", settings.tenantID, settings.storeID)
 	}
 }

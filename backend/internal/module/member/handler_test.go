@@ -12,11 +12,12 @@ import (
 func TestRechargeHandlerIgnoresBodyStoreAndRejectsNegative(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	repo := newMockRepo()
-	repo.customers[1] = &Customer{ID: 1, WalletBalance: 20000, TierID: 2}
+	repo.customers[1] = &Customer{ID: 1, TenantID: 1, WalletBalance: 20000, TierID: 2}
 	h := NewHandler(NewService(repo))
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		c.Set("user_id", int64(5))
+		c.Set("tenant_id", int64(1))
 		c.Set("current_store_id", int64(1))
 	})
 	r.POST("/customers/:id/wallet", h.Recharge)
@@ -37,6 +38,9 @@ func TestRechargeHandlerIgnoresBodyStoreAndRejectsNegative(t *testing.T) {
 		t.Fatalf("wallet txs = %d, want 1", len(repo.txLogs))
 	}
 	tx := repo.txLogs[0]
+	if tx.TenantID != 1 {
+		t.Fatalf("wallet tx tenant = %d, want 1 (from auth context)", tx.TenantID)
+	}
 	if tx.StoreID != 1 {
 		t.Fatalf("wallet tx store = %d, want 1 (from scope, not body)", tx.StoreID)
 	}

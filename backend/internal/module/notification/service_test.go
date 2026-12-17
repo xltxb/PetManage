@@ -1,22 +1,34 @@
 package notification
 
 import (
+	"errors"
 	"testing"
 	"time"
+
+	"pawprint/backend/internal/pkg/apperr"
 )
 
 type mockRepo struct {
-	logs      []NotificationLog
+	logs []NotificationLog
+	// templates holds platform defaults keyed by "code:channel".
 	templates map[string]*NotificationTemplate
+	// tenantTemplates holds tenant overrides keyed by tenant, then "code:channel".
+	tenantTemplates map[int64]map[string]*NotificationTemplate
+	// customers maps customer ID to its tenant.
+	customers map[int64]int64
 	duePets   []VaccineDuePet
 	nextID    int64
+	// templateTenants records the tenant of every FindTemplate call.
+	templateTenants []int64
 }
 
 func newMockRepo() *mockRepo {
 	return &mockRepo{
-		logs:      make([]NotificationLog, 0),
-		templates: make(map[string]*NotificationTemplate),
-		nextID:    1,
+		logs:            make([]NotificationLog, 0),
+		templates:       make(map[string]*NotificationTemplate),
+		tenantTemplates: make(map[int64]map[string]*NotificationTemplate),
+		customers:       map[int64]int64{1: 1, 100: 1},
+		nextID:          1,
 	}
 }
 
@@ -26,12 +38,20 @@ func (m *mockRepo) CreateLog(log *NotificationLog) error {
 	m.logs = append(m.logs, *log)
 	return nil
 }
-func (m *mockRepo) FindTemplate(code, channel string) (*NotificationTemplate, error) {
+func (m *mockRepo) FindTemplate(tenantID int64, code, channel string) (*NotificationTemplate, error) {
+	m.templateTenants = append(m.templateTenants, tenantID)
+	if t, ok := m.tenantTemplates[tenantID][code+":"+channel]; ok {
+		return t, nil
+	}
 	t, ok := m.templates[code+":"+channel]
 	if !ok {
 		return nil, nil
 	}
 	return t, nil
+}
+func (m *mockRepo) CustomerExists(tenantID, customerID int64) (bool, error) {
+	owner, ok := m.customers[customerID]
+	return ok && owner == tenantID, nil
 }
 func (m *mockRepo) FindPendingLogs(limit int) ([]NotificationLog, error) { return nil, nil }
 func (m *mockRepo) FindVaccineDue(now time.Time, days int) ([]VaccineDuePet, error) {
@@ -47,6 +67,7 @@ func TestSendInApp(t *testing.T) {
 	svc := NewService(repo)
 
 	err := svc.Send(SendRequest{
+		TenantID:     1,
 		StoreID:      1,
 		CustomerID:   1,
 		TemplateCode: "appointment_confirmed",
@@ -66,6 +87,83 @@ func TestSendInApp(t *testing.T) {
 	if log.Status != "sent" {
 		t.Errorf("status = %q, want sent (inapp always sends)", log.Status)
 	}
+	if log.TenantID != 1 {
+		t.Errorf("tenant = %d, want 1", log.TenantID)
+	}
+}
+
+func TestSendRequiresTenant(t *testing.T) {
+	repo := newMockRepo()
+	svc := NewService(repo)
+
+	err := svc.Send(SendRequest{StoreID: 1, TemplateCode: "x", Channel: ChannelInApp})
+	if err == nil {
+		t.Fatal("Send without TenantID should fail")
+	}
+	if len(repo.logs) != 0 {
+		t.Fatalf("no log should be written, got %d", len(repo.logs))
+	}
+}
+
+func TestSendRejectsOtherTenantCustomerAsNotFound(t *testing.T) {
+	repo := newMockRepo()
+	repo.customers[500] = 2
+	svc := NewService(repo)
+
+	errOther := svc.Send(SendRequest{TenantID: 1, StoreID: 1, CustomerID: 500, TemplateCode: "x", Channel: ChannelInApp})
+	errMissing := svc.Send(SendRequest{TenantID: 1, StoreID: 1, CustomerID: 999, TemplateCode: "x", Channel: ChannelInApp})
+
+	var a, b *apperr.AppError
+	if !errors.As(errOther, &a) || !errors.As(errMissing, &b) {
+		t.Fatalf("errors = %v / %v, want AppErrors", errOther, errMissing)
+	}
+	if a.Code != b.Code || a.Message != b.Message {
+		t.Fatalf("other tenant's customer (%v) must look like a missing one (%v)", a, b)
+	}
+	if len(repo.logs) != 0 {
+		t.Fatalf("no log should be written, got %d", len(repo.logs))
+	}
+}
+
+func TestSendLooksUpTemplateForRequestTenant(t *testing.T) {
+	repo := newMockRepo()
+	repo.customers[300] = 2
+	svc := NewService(repo)
+
+	if err := svc.Send(SendRequest{TenantID: 2, StoreID: 5, CustomerID: 300, TemplateCode: "visit_reminder", Channel: ChannelInApp}); err != nil {
+		t.Fatalf("Send error = %v", err)
+	}
+	if len(repo.templateTenants) != 1 || repo.templateTenants[0] != 2 {
+		t.Fatalf("FindTemplate tenants = %v, want [2]", repo.templateTenants)
+	}
+}
+
+func TestScanVaccineDueKeepsEachRecordsTenant(t *testing.T) {
+	repo := newMockRepo()
+	repo.customers[300] = 2
+	due := time.Now().UTC().Add(3 * 24 * time.Hour)
+	repo.duePets = []VaccineDuePet{
+		{TenantID: 1, StoreID: 1, CustomerID: 100, PetID: 200, PetName: "布丁", DueAt: due},
+		{TenantID: 2, StoreID: 5, CustomerID: 300, PetID: 400, PetName: "豆豆", DueAt: due},
+	}
+	svc := NewService(repo)
+
+	count, err := svc.ScanVaccineDue(time.Now().UTC(), 7)
+	if err != nil {
+		t.Fatalf("ScanVaccineDue error = %v", err)
+	}
+	if count != 2 {
+		t.Fatalf("count = %d, want 2", count)
+	}
+	if len(repo.logs) != 4 {
+		t.Fatalf("logs = %d, want 4", len(repo.logs))
+	}
+	for _, log := range repo.logs {
+		want := map[int64]int64{100: 1, 300: 2}[*log.CustomerID]
+		if log.TenantID != want {
+			t.Fatalf("log for customer %d has tenant %d, want %d", *log.CustomerID, log.TenantID, want)
+		}
+	}
 }
 
 func TestSendSMSDisabled(t *testing.T) {
@@ -78,7 +176,7 @@ func TestSendSMSDisabled(t *testing.T) {
 	svc.smsEnabled = false
 
 	err := svc.Send(SendRequest{
-		StoreID: 1, TemplateCode: "visit_reminder", Channel: "sms",
+		TenantID: 1, StoreID: 1, TemplateCode: "visit_reminder", Channel: "sms",
 	})
 	if err != nil {
 		t.Fatalf("Send() error: %v", err)
@@ -92,6 +190,7 @@ func TestSendSMSDisabled(t *testing.T) {
 func TestScanVaccineDueCreatesSkippedSMSWhenDisabled(t *testing.T) {
 	repo := newMockRepo()
 	repo.duePets = []VaccineDuePet{{
+		TenantID:   1,
 		StoreID:    1,
 		CustomerID: 100,
 		PetID:      200,
@@ -131,6 +230,7 @@ func TestScanVaccineDueCreatesSkippedSMSWhenDisabled(t *testing.T) {
 func TestScanVaccineDueSendsWechatWhenEnabled(t *testing.T) {
 	repo := newMockRepo()
 	repo.duePets = []VaccineDuePet{{
+		TenantID:   1,
 		StoreID:    1,
 		CustomerID: 100,
 		PetID:      200,

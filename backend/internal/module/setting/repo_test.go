@@ -81,7 +81,7 @@ func TestUpsertStoreSettingUsesTypedStorePredicate(t *testing.T) {
 	repo := newDryRunSettingRepo(t, capture)
 	storeID := int64(1)
 
-	err := repo.Upsert(&SystemSetting{StoreID: &storeID, Key: "feature.sms_enabled", Value: "false"})
+	err := repo.Upsert(1, &SystemSetting{StoreID: &storeID, Key: "feature.sms_enabled", Value: "false"})
 	if err != nil {
 		t.Fatalf("Upsert error = %v", err)
 	}

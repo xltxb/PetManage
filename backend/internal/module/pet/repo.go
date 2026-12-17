@@ -4,17 +4,20 @@ import (
 	"gorm.io/gorm"
 )
 
-// Repository defines the data access interface for pets.
+// Repository defines the data access interface for pets. Every method is
+// limited to one tenant.
 type Repository interface {
-	Create(p *Pet) error
-	FindByID(id int64) (*Pet, error)
-	Update(p *Pet) error
-	ListByCustomer(customerID int64) ([]Pet, error)
-	CreateHealthRecord(r *HealthRecord) error
-	FindHealthRecords(petID int64) ([]HealthRecord, error)
-	CreateWeightRecord(r *WeightRecord) error
-	FindWeightRecords(petID int64) ([]WeightRecord, error)
-	FindConsumptionRecords(petID int64) ([]ConsumptionRecord, error)
+	Create(tenantID int64, p *Pet) error
+	FindByID(tenantID, id int64) (*Pet, error)
+	Update(tenantID int64, p *Pet) error
+	ListByCustomer(tenantID, customerID int64) ([]Pet, error)
+	// CustomerExists reports whether a live customer with this ID belongs to the tenant.
+	CustomerExists(tenantID, customerID int64) (bool, error)
+	CreateHealthRecord(tenantID int64, r *HealthRecord) error
+	FindHealthRecords(tenantID, petID int64) ([]HealthRecord, error)
+	CreateWeightRecord(tenantID int64, r *WeightRecord) error
+	FindWeightRecords(tenantID, petID int64) ([]WeightRecord, error)
+	FindConsumptionRecords(tenantID, petID int64) ([]ConsumptionRecord, error)
 }
 
 type repo struct {
@@ -25,31 +28,63 @@ func NewRepository(db *gorm.DB) Repository {
 	return &repo{db: db}
 }
 
-func (r *repo) Create(p *Pet) error { return r.db.Create(p).Error }
-func (r *repo) FindByID(id int64) (*Pet, error) {
+func (r *repo) Create(tenantID int64, p *Pet) error {
+	p.TenantID = tenantID
+	return r.db.Create(p).Error
+}
+
+func (r *repo) FindByID(tenantID, id int64) (*Pet, error) {
 	var p Pet
-	err := r.db.Where("id = ? AND deleted_at IS NULL", id).First(&p).Error
+	err := r.db.Where("id = ? AND tenant_id = ? AND deleted_at IS NULL", id, tenantID).First(&p).Error
 	return &p, err
 }
-func (r *repo) Update(p *Pet) error { return r.db.Save(p).Error }
-func (r *repo) ListByCustomer(customerID int64) ([]Pet, error) {
+
+// Update saves every column of p, limited to the tenant. (Save is not used
+// because it falls back to an upsert when no row matches.)
+func (r *repo) Update(tenantID int64, p *Pet) error {
+	p.TenantID = tenantID
+	return r.db.Model(&Pet{}).Where("id = ? AND tenant_id = ?", p.ID, tenantID).
+		Select("*").Omit("id", "tenant_id", "created_at").Updates(p).Error
+}
+
+func (r *repo) ListByCustomer(tenantID, customerID int64) ([]Pet, error) {
 	var list []Pet
-	err := r.db.Where("customer_id = ? AND deleted_at IS NULL", customerID).Find(&list).Error
+	err := r.db.Where("customer_id = ? AND tenant_id = ? AND deleted_at IS NULL", customerID, tenantID).
+		Find(&list).Error
 	return list, err
 }
-func (r *repo) CreateHealthRecord(hr *HealthRecord) error { return r.db.Create(hr).Error }
-func (r *repo) FindHealthRecords(petID int64) ([]HealthRecord, error) {
+
+func (r *repo) CustomerExists(tenantID, customerID int64) (bool, error) {
+	var n int64
+	err := r.db.Table("customers").
+		Where("id = ? AND tenant_id = ? AND deleted_at IS NULL", customerID, tenantID).
+		Count(&n).Error
+	return n > 0, err
+}
+
+func (r *repo) CreateHealthRecord(tenantID int64, hr *HealthRecord) error {
+	hr.TenantID = tenantID
+	return r.db.Create(hr).Error
+}
+
+func (r *repo) FindHealthRecords(tenantID, petID int64) ([]HealthRecord, error) {
 	var list []HealthRecord
-	err := r.db.Where("pet_id = ?", petID).Order("created_at DESC").Find(&list).Error
+	err := r.db.Where("pet_id = ? AND tenant_id = ?", petID, tenantID).Order("created_at DESC").Find(&list).Error
 	return list, err
 }
-func (r *repo) CreateWeightRecord(wr *WeightRecord) error { return r.db.Create(wr).Error }
-func (r *repo) FindWeightRecords(petID int64) ([]WeightRecord, error) {
+
+func (r *repo) CreateWeightRecord(tenantID int64, wr *WeightRecord) error {
+	wr.TenantID = tenantID
+	return r.db.Create(wr).Error
+}
+
+func (r *repo) FindWeightRecords(tenantID, petID int64) ([]WeightRecord, error) {
 	var list []WeightRecord
-	err := r.db.Where("pet_id = ?", petID).Order("recorded_at ASC").Find(&list).Error
+	err := r.db.Where("pet_id = ? AND tenant_id = ?", petID, tenantID).Order("recorded_at ASC").Find(&list).Error
 	return list, err
 }
-func (r *repo) FindConsumptionRecords(petID int64) ([]ConsumptionRecord, error) {
+
+func (r *repo) FindConsumptionRecords(tenantID, petID int64) ([]ConsumptionRecord, error) {
 	var list []ConsumptionRecord
 	err := r.db.Raw(`
 		SELECT * FROM (
@@ -64,11 +99,11 @@ func (r *repo) FindConsumptionRecords(petID int64) ([]ConsumptionRecord, error) 
 			LEFT JOIN LATERAL (
 				SELECT service_name
 				FROM appointment_items
-				WHERE appointment_id = a.id
+				WHERE appointment_id = a.id AND tenant_id = @tenant
 				ORDER BY id ASC
 				LIMIT 1
 			) ai ON true
-			WHERE a.pet_id = ? AND a.deleted_at IS NULL
+			WHERE a.pet_id = @pet AND a.tenant_id = @tenant AND a.deleted_at IS NULL
 
 			UNION ALL
 
@@ -80,7 +115,7 @@ func (r *repo) FindConsumptionRecords(petID int64) ([]ConsumptionRecord, error) 
 				COALESCE(b.total_amount, 0) AS amount,
 				b.status AS status
 			FROM boarding_orders b
-			WHERE b.pet_id = ? AND b.deleted_at IS NULL
+			WHERE b.pet_id = @pet AND b.tenant_id = @tenant AND b.deleted_at IS NULL
 
 			UNION ALL
 
@@ -92,12 +127,14 @@ func (r *repo) FindConsumptionRecords(petID int64) ([]ConsumptionRecord, error) 
 				COALESCE(s.paid_amount, s.total_amount, 0) AS amount,
 				s.status AS status
 			FROM settlements s
-			JOIN settlement_items si ON si.settlement_id = s.id
+			JOIN settlement_items si ON si.settlement_id = s.id AND si.tenant_id = @tenant
 			LEFT JOIN appointments a ON si.source_type = 'appointment' AND si.source_id = a.id
+				AND a.tenant_id = @tenant
 			LEFT JOIN boarding_orders b ON si.source_type IN ('boarding_order', 'boarding') AND si.source_id = b.id
-			WHERE a.pet_id = ? OR b.pet_id = ?
+				AND b.tenant_id = @tenant
+			WHERE s.tenant_id = @tenant AND (a.pet_id = @pet OR b.pet_id = @pet)
 		) rows
 		ORDER BY occurred_at DESC, source_id DESC
-	`, petID, petID, petID, petID).Scan(&list).Error
+	`, map[string]interface{}{"tenant": tenantID, "pet": petID}).Scan(&list).Error
 	return list, err
 }

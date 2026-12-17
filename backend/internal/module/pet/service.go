@@ -42,8 +42,18 @@ func CalculateAge(birthday, reference time.Time) (years int, months int) {
 }
 
 // Create creates a new pet.
-func (s *Service) Create(req CreatePetRequest) (*Pet, error) {
+func (s *Service) Create(tenantID int64, req CreatePetRequest) (*Pet, error) {
+	// The owner must be one of this tenant's customers; another tenant's
+	// customer looks exactly like a missing one.
+	ok, err := s.repo.CustomerExists(tenantID, req.CustomerID)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	if !ok {
+		return nil, apperr.NotFound("会员不存在")
+	}
 	p := &Pet{
+		TenantID:   tenantID,
 		CustomerID: req.CustomerID,
 		Name:       req.Name,
 		Species:    req.Species,
@@ -61,15 +71,15 @@ func (s *Service) Create(req CreatePetRequest) (*Pet, error) {
 	if p.AvatarText == "" && len(req.Name) > 0 {
 		p.AvatarText = string([]rune(req.Name)[0])
 	}
-	if err := s.repo.Create(p); err != nil {
+	if err := s.repo.Create(tenantID, p); err != nil {
 		return nil, apperr.Internal(err)
 	}
 	return p, nil
 }
 
 // GetDetail returns a pet with age, health records, and weight records.
-func (s *Service) GetDetail(id int64) (*PetDetailResponse, error) {
-	p, err := s.repo.FindByID(id)
+func (s *Service) GetDetail(tenantID, id int64) (*PetDetailResponse, error) {
+	p, err := s.repo.FindByID(tenantID, id)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, apperr.NotFound("宠物不存在")
@@ -83,8 +93,8 @@ func (s *Service) GetDetail(id int64) (*PetDetailResponse, error) {
 	}
 	years, months := CalculateAge(birthday, time.Now())
 
-	health, _ := s.repo.FindHealthRecords(id)
-	weights, _ := s.repo.FindWeightRecords(id)
+	health, _ := s.repo.FindHealthRecords(tenantID, id)
+	weights, _ := s.repo.FindWeightRecords(tenantID, id)
 	if health == nil {
 		health = []HealthRecord{}
 	}
@@ -102,8 +112,8 @@ func (s *Service) GetDetail(id int64) (*PetDetailResponse, error) {
 }
 
 // AddHealthRecord adds a health record to a pet.
-func (s *Service) AddHealthRecord(petID int64, req HealthRecordRequest) error {
-	_, err := s.repo.FindByID(petID)
+func (s *Service) AddHealthRecord(tenantID, petID int64, req HealthRecordRequest) error {
+	_, err := s.repo.FindByID(tenantID, petID)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return apperr.NotFound("宠物不存在")
@@ -111,7 +121,7 @@ func (s *Service) AddHealthRecord(petID int64, req HealthRecordRequest) error {
 		return apperr.Internal(err)
 	}
 
-	hr := &HealthRecord{PetID: petID, Type: req.Type, Title: req.Title, Detail: req.Detail}
+	hr := &HealthRecord{TenantID: tenantID, PetID: petID, Type: req.Type, Title: req.Title, Detail: req.Detail}
 
 	if req.PerformedAt != "" {
 		t, err := time.Parse("2006-01-02", req.PerformedAt)
@@ -130,14 +140,14 @@ func (s *Service) AddHealthRecord(petID int64, req HealthRecordRequest) error {
 		hr.OperatorID = &opID
 	}
 
-	return s.repo.CreateHealthRecord(hr)
+	return s.repo.CreateHealthRecord(tenantID, hr)
 }
 
 // AddWeightRecord records a new weight measurement and updates the pet's latest weight.
 // AddWeightRecord records a weight. recordedAt is the day it was weighed
 // (YYYY-MM-DD, the store's date as the admin sends it); when empty, the
 // server's current date is used.
-func (s *Service) AddWeightRecord(petID int64, weightG int, recordedAt string) error {
+func (s *Service) AddWeightRecord(tenantID, petID int64, weightG int, recordedAt string) error {
 	day := time.Now()
 	if recordedAt != "" {
 		t, err := time.Parse("2006-01-02", recordedAt)
@@ -147,7 +157,7 @@ func (s *Service) AddWeightRecord(petID int64, weightG int, recordedAt string) e
 		day = t
 	}
 
-	p, err := s.repo.FindByID(petID)
+	p, err := s.repo.FindByID(tenantID, petID)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return apperr.NotFound("宠物不存在")
@@ -155,28 +165,28 @@ func (s *Service) AddWeightRecord(petID int64, weightG int, recordedAt string) e
 		return apperr.Internal(err)
 	}
 
-	wr := &WeightRecord{PetID: petID, WeightG: weightG, RecordedAt: day}
-	if err := s.repo.CreateWeightRecord(wr); err != nil {
+	wr := &WeightRecord{TenantID: tenantID, PetID: petID, WeightG: weightG, RecordedAt: day}
+	if err := s.repo.CreateWeightRecord(tenantID, wr); err != nil {
 		return apperr.Internal(err)
 	}
 
 	p.WeightG = weightG
-	return s.repo.Update(p)
+	return s.repo.Update(tenantID, p)
 }
 
 // ListByCustomer returns all pets for a customer.
-func (s *Service) ListByCustomer(customerID int64) ([]Pet, error) {
-	return s.repo.ListByCustomer(customerID)
+func (s *Service) ListByCustomer(tenantID, customerID int64) ([]Pet, error) {
+	return s.repo.ListByCustomer(tenantID, customerID)
 }
 
-func (s *Service) GetConsumptionHistory(petID int64) ([]ConsumptionRecord, error) {
-	if _, err := s.repo.FindByID(petID); err != nil {
+func (s *Service) GetConsumptionHistory(tenantID, petID int64) ([]ConsumptionRecord, error) {
+	if _, err := s.repo.FindByID(tenantID, petID); err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, apperr.NotFound("宠物不存在")
 		}
 		return nil, apperr.Internal(err)
 	}
-	rows, err := s.repo.FindConsumptionRecords(petID)
+	rows, err := s.repo.FindConsumptionRecords(tenantID, petID)
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}

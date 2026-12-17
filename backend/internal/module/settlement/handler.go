@@ -27,10 +27,9 @@ func (h *Handler) Create(c *gin.Context) {
 		response.Error(c, apperr.BadRequest("参数校验失败"))
 		return
 	}
-	storeID, _ := c.Get("current_store_id")
-	req.StoreID = storeID.(int64)
+	req.StoreID = authctx.StoreID(c)
 
-	s, err := h.svc.Create(req)
+	s, err := h.svc.Create(authctx.TenantID(c), req)
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -47,7 +46,7 @@ func (h *Handler) Pay(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.Pay(id, authctx.StoreID(c), req.Amount, req.Method, authctx.UserID(c)); err != nil {
+	if err := h.svc.Pay(authctx.TenantID(c), id, authctx.StoreID(c), req.Amount, req.Method, authctx.UserID(c)); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -63,7 +62,7 @@ func (h *Handler) Refund(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.Refund(id, authctx.StoreID(c), authctx.UserID(c), req.Reason); err != nil {
+	if err := h.svc.Refund(authctx.TenantID(c), id, authctx.StoreID(c), authctx.UserID(c), req.Reason); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -74,7 +73,7 @@ func (h *Handler) Refund(c *gin.Context) {
 func (h *Handler) Void(c *gin.Context) {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
 
-	if err := h.svc.Void(id, authctx.StoreID(c)); err != nil {
+	if err := h.svc.Void(authctx.TenantID(c), id, authctx.StoreID(c)); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -83,11 +82,10 @@ func (h *Handler) Void(c *gin.Context) {
 
 // List handles GET /api/v1/settlements.
 func (h *Handler) List(c *gin.Context) {
-	storeID, _ := c.Get("current_store_id")
 	status := c.Query("status")
 	page, pageSize := pagination.Parse(c)
 
-	list, total, err := h.svc.repo.ListByStore(storeID.(int64), status, page, pageSize)
+	list, total, err := h.svc.repo.ListByStore(authctx.TenantID(c), authctx.StoreID(c), status, page, pageSize)
 	if err != nil {
 		response.Error(c, apperr.Internal(err))
 		return

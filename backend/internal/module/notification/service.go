@@ -2,6 +2,7 @@ package notification
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -27,6 +28,9 @@ func (s *Service) SetFeatureFlags(sms, wechat bool) {
 
 // SendRequest contains data for sending a notification.
 type SendRequest struct {
+	// TenantID is required: the log is written under it, the template is
+	// looked up for it and the customer must belong to it.
+	TenantID     int64
 	StoreID      int64
 	CustomerID   int64
 	TemplateCode string
@@ -37,7 +41,20 @@ type SendRequest struct {
 
 // Send creates a notification log and dispatches based on channel.
 func (s *Service) Send(req SendRequest) error {
-	template, err := s.repo.FindTemplate(req.TemplateCode, req.Channel)
+	if req.TenantID <= 0 {
+		return apperr.Internal(errors.New("notification: SendRequest.TenantID is required"))
+	}
+	if req.CustomerID > 0 {
+		ok, err := s.repo.CustomerExists(req.TenantID, req.CustomerID)
+		if err != nil {
+			return apperr.Internal(err)
+		}
+		if !ok {
+			return apperr.NotFound("客户不存在")
+		}
+	}
+
+	template, err := s.repo.FindTemplate(req.TenantID, req.TemplateCode, req.Channel)
 	if err != nil {
 		return apperr.Internal(err)
 	}
@@ -67,6 +84,7 @@ func (s *Service) Send(req SendRequest) error {
 
 	now := time.Now().UTC()
 	log := &NotificationLog{
+		TenantID:     req.TenantID,
 		StoreID:      req.StoreID,
 		CustomerID:   customerID,
 		TemplateCode: req.TemplateCode,
@@ -85,6 +103,9 @@ func (s *Service) Send(req SendRequest) error {
 	return nil
 }
 
+// ScanVaccineDue is a background job over all tenants. Each due record is
+// sent under its own tenant (log tenant_id and template lookup), so tenants
+// are never mixed.
 func (s *Service) ScanVaccineDue(now time.Time, days int) (int, error) {
 	rows, err := s.repo.FindVaccineDue(now, days)
 	if err != nil {
@@ -93,6 +114,7 @@ func (s *Service) ScanVaccineDue(now time.Time, days int) (int, error) {
 	for _, row := range rows {
 		for _, channel := range []string{ChannelSMS, ChannelWechatMp} {
 			if err := s.Send(SendRequest{
+				TenantID:     row.TenantID,
 				StoreID:      row.StoreID,
 				CustomerID:   row.CustomerID,
 				TemplateCode: "vaccine_due",

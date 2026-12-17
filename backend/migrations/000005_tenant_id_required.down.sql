@@ -1,0 +1,37 @@
+BEGIN;
+
+ALTER TABLE stores ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE users ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE user_store_roles ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE membership_tiers ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE customers ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE wallet_transactions ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE points_transactions ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE pets ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE pet_health_records ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE pet_weight_records ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE service_categories ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE services ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE service_offerings ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE stations ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE appointments ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE appointment_items ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE room_types ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE boarding_rooms ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE boarding_orders ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE boarding_care_logs ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE product_categories ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE products ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE inventory ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE stock_transactions ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE purchase_orders ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE purchase_order_items ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE settlements ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE settlement_items ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE payments ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE notification_logs ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE print_jobs ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE audit_logs ALTER COLUMN tenant_id SET DEFAULT 1;
+ALTER TABLE system_settings ALTER COLUMN tenant_id SET DEFAULT 1;
+
+COMMIT;

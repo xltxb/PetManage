@@ -4,6 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"pawprint/backend/internal/pkg/apperr"
+	"pawprint/backend/internal/pkg/authctx"
 	"pawprint/backend/internal/pkg/response"
 )
 
@@ -29,10 +30,9 @@ func (h *Handler) Send(c *gin.Context) {
 		return
 	}
 
-	storeID, _ := c.Get("current_store_id")
-
 	sendReq := SendRequest{
-		StoreID:      storeID.(int64),
+		TenantID:     authctx.TenantID(c),
+		StoreID:      authctx.StoreID(c),
 		CustomerID:   req.CustomerID,
 		TemplateCode: req.TemplateCode,
 		Channel:      req.Channel,

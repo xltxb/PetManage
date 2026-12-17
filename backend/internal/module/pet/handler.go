@@ -26,7 +26,7 @@ func (h *Handler) Create(c *gin.Context) {
 		response.Error(c, apperr.BadRequest("参数校验失败"))
 		return
 	}
-	p, err := h.svc.Create(req)
+	p, err := h.svc.Create(authctx.TenantID(c), req)
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -37,7 +37,7 @@ func (h *Handler) Create(c *gin.Context) {
 // Get handles GET /api/v1/pets/:id.
 func (h *Handler) Get(c *gin.Context) {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
-	detail, err := h.svc.GetDetail(id)
+	detail, err := h.svc.GetDetail(authctx.TenantID(c), id)
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -47,7 +47,7 @@ func (h *Handler) Get(c *gin.Context) {
 
 func (h *Handler) Consumption(c *gin.Context) {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
-	rows, err := h.svc.GetConsumptionHistory(id)
+	rows, err := h.svc.GetConsumptionHistory(authctx.TenantID(c), id)
 	if err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
@@ -64,7 +64,7 @@ func (h *Handler) AddHealthRecord(c *gin.Context) {
 		return
 	}
 	req.OperatorID = authctx.UserID(c)
-	if err := h.svc.AddHealthRecord(petID, req); err != nil {
+	if err := h.svc.AddHealthRecord(authctx.TenantID(c), petID, req); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -79,7 +79,7 @@ func (h *Handler) AddWeightRecord(c *gin.Context) {
 		response.Error(c, apperr.BadRequest("参数校验失败"))
 		return
 	}
-	if err := h.svc.AddWeightRecord(petID, req.WeightG, req.RecordedAt); err != nil {
+	if err := h.svc.AddWeightRecord(authctx.TenantID(c), petID, req.WeightG, req.RecordedAt); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
@@ -89,7 +89,7 @@ func (h *Handler) AddWeightRecord(c *gin.Context) {
 // ListByCustomer handles GET /api/v1/customers/:id/pets.
 func (h *Handler) ListByCustomer(c *gin.Context) {
 	customerID, _ := strconv.ParseInt(c.Param("id"), 10, 64)
-	list, err := h.svc.ListByCustomer(customerID)
+	list, err := h.svc.ListByCustomer(authctx.TenantID(c), customerID)
 	if err != nil {
 		response.Error(c, apperr.Internal(err))
 		return

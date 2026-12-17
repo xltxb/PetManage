@@ -23,6 +23,7 @@ func TestGetSummaryHandler(t *testing.T) {
 
 	r := gin.New()
 	r.GET("/api/v1/dashboard/summary", func(c *gin.Context) {
+		c.Set("tenant_id", int64(5))
 		c.Set("current_store_id", int64(1))
 		handler.GetSummary(c)
 	})
@@ -47,6 +48,14 @@ func TestGetSummaryHandler(t *testing.T) {
 	}
 	if resp.Data.RevenueToday != 50000 {
 		t.Errorf("RevenueToday = %d, want 50000", resp.Data.RevenueToday)
+	}
+	if len(repo.seenTenant) == 0 {
+		t.Fatal("repository was not called")
+	}
+	for _, id := range repo.seenTenant {
+		if id != 5 {
+			t.Errorf("repository got tenantID %d, want 5 from auth context", id)
+		}
 	}
 }
 

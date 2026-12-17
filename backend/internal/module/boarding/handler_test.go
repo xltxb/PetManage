@@ -18,6 +18,7 @@ func setupBoardingRouter(svc *Service) *gin.Engine {
 	h := NewHandler(svc)
 	group := r.Group("/api/v1")
 	group.Use(func(c *gin.Context) {
+		c.Set("tenant_id", int64(1))
 		c.Set("current_store_id", int64(1))
 		c.Next()
 	})
@@ -29,16 +30,16 @@ func setupBoardingRouter(svc *Service) *gin.Engine {
 
 func TestCheckInHandler(t *testing.T) {
 	repo := newMockRepo()
-	repo.rooms[5] = &BoardingRoom{ID: 5, StoreID: 1, Code: "S05", Status: RoomStatusFree}
+	repo.rooms[5] = &BoardingRoom{TenantID: 1, ID: 5, StoreID: 1, Code: "S05", Status: RoomStatusFree}
 	svc := NewService(repo)
 	router := setupBoardingRouter(svc)
 
 	body, _ := json.Marshal(CheckInRequest{
-		CustomerID:     1,
-		PetID:          1,
-		RoomID:         5,
-		RoomTypeCode:   "small",
-		PricePerNight:  8800,
+		CustomerID:      1,
+		PetID:           1,
+		RoomID:          5,
+		RoomTypeCode:    "small",
+		PricePerNight:   8800,
 		PlannedCheckIn:  time.Now(),
 		PlannedCheckOut: time.Now().Add(3 * 24 * time.Hour),
 	})
@@ -55,7 +56,7 @@ func TestCheckInHandler(t *testing.T) {
 
 func TestCheckInHandlerRoomNotFree(t *testing.T) {
 	repo := newMockRepo()
-	repo.rooms[1] = &BoardingRoom{ID: 1, StoreID: 1, Code: "S01", Status: RoomStatusOccupied}
+	repo.rooms[1] = &BoardingRoom{TenantID: 1, ID: 1, StoreID: 1, Code: "S01", Status: RoomStatusOccupied}
 	svc := NewService(repo)
 	router := setupBoardingRouter(svc)
 
@@ -74,11 +75,11 @@ func TestCheckOutHandler(t *testing.T) {
 	repo := newMockRepo()
 	checkIn := time.Now().Add(-2 * 24 * time.Hour)
 	repo.orders[1] = &BoardingOrder{
-		ID: 1, StoreID: 1, Status: StatusCheckedIn,
+		TenantID: 1, ID: 1, StoreID: 1, Status: StatusCheckedIn,
 		PricePerNight: 12800, ActualCheckIn: &checkIn,
 		RoomTypeSnapshot: "medium",
 	}
-	repo.rooms[10] = &BoardingRoom{ID: 10, StoreID: 1, Status: RoomStatusOccupied}
+	repo.rooms[10] = &BoardingRoom{TenantID: 1, ID: 10, StoreID: 1, Status: RoomStatusOccupied}
 	repo.orders[1].RoomID = int64Ptr(10)
 	svc := NewService(repo)
 	router := setupBoardingRouter(svc)

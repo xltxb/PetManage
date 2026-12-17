@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"pawprint/backend/internal/pkg/apperr"
+	"pawprint/backend/internal/pkg/authctx"
 	"pawprint/backend/internal/pkg/response"
 )
 
@@ -19,8 +20,9 @@ func NewHandler(svc *Service) *Handler {
 }
 
 // GetReport handles GET /api/v1/analytics/report.
+// The store comes from StoreScope; 0 (super_admin "*") means all stores of the tenant.
 func (h *Handler) GetReport(c *gin.Context) {
-	storeID, _ := c.Get("current_store_id")
+	storeID := authctx.StoreID(c)
 
 	startStr := c.Query("start")
 	endStr := c.Query("end")
@@ -34,8 +36,12 @@ func (h *Handler) GetReport(c *gin.Context) {
 		end = time.Now()
 	}
 
-	report, err := h.svc.GetReport(storeID.(int64), start, end)
+	report, err := h.svc.GetReport(authctx.TenantID(c), storeID, start, end)
 	if err != nil {
+		if appErr, ok := err.(*apperr.AppError); ok {
+			response.Error(c, appErr)
+			return
+		}
 		response.Error(c, apperr.Internal(err))
 		return
 	}

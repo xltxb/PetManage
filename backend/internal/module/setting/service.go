@@ -22,9 +22,10 @@ func NewService(repo Repository) *Service {
 	return &Service{repo: repo}
 }
 
-// GetAll returns all settings for a store (including global ones).
-func (s *Service) GetAll(storeID int64) (map[string]interface{}, error) {
-	settings, err := s.repo.GetAll(storeID)
+// GetAll returns all settings for a store of the tenant (including the
+// tenant-level ones).
+func (s *Service) GetAll(tenantID, storeID int64) (map[string]interface{}, error) {
+	settings, err := s.repo.GetAll(tenantID, storeID)
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
@@ -41,8 +42,8 @@ func (s *Service) GetAll(storeID int64) (map[string]interface{}, error) {
 }
 
 // Get returns a specific setting value.
-func (s *Service) Get(storeID int64, key string) (interface{}, error) {
-	setting, err := s.repo.Get(storeID, key)
+func (s *Service) Get(tenantID, storeID int64, key string) (interface{}, error) {
+	setting, err := s.repo.Get(tenantID, storeID, key)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, apperr.NotFound("设置项不存在: " + key)
@@ -55,7 +56,7 @@ func (s *Service) Get(storeID int64, key string) (interface{}, error) {
 }
 
 // Set upserts a setting value (JSON-encoded).
-func (s *Service) Set(storeID int64, key string, value interface{}, updatedBy int64) error {
+func (s *Service) Set(tenantID, storeID int64, key string, value interface{}, updatedBy int64) error {
 	if err := validateSettingValue(key, value); err != nil {
 		return err
 	}
@@ -75,12 +76,13 @@ func (s *Service) Set(storeID int64, key string, value interface{}, updatedBy in
 	}
 
 	setting := &SystemSetting{
+		TenantID:  tenantID,
 		StoreID:   storeIDPtr,
 		Key:       key,
 		Value:     string(valJSON),
 		UpdatedBy: updatedByPtr,
 	}
-	return s.repo.Upsert(setting)
+	return s.repo.Upsert(tenantID, setting)
 }
 
 func validateSettingValue(key string, value interface{}) error {

@@ -11,22 +11,38 @@ import (
 	"pawprint/backend/internal/module/member"
 )
 
+// fakeRepo: store 1 belongs to tenant 1, store 2 to tenant 2. Pets and the
+// offering are in tenant 1.
 type fakeRepo struct {
-	customer  *member.Customer
-	offering  *ServiceOffering
-	petOwners map[int64]int64
+	customer     *member.Customer
+	customers    []*member.Customer
+	offering     *ServiceOffering
+	petOwners    map[int64]int64
+	storeTenants map[int64]int64
 }
 
 func newFakeRepo() *fakeRepo {
 	return &fakeRepo{
-		offering:  &ServiceOffering{ID: 8, Name: "全套SPA", Price: 26800, DurationMin: 90},
-		petOwners: map[int64]int64{2: 1},
+		offering:     &ServiceOffering{ID: 8, Name: "全套SPA", Price: 26800, DurationMin: 90},
+		petOwners:    map[int64]int64{2: 1},
+		storeTenants: map[int64]int64{1: 1, 2: 2},
 	}
 }
 
-func (f *fakeRepo) FindPetOwnerID(petID int64) (int64, error) {
-	owner, ok := f.petOwners[petID]
+// me is customer 1 of tenant 1.
+var me = CustomerIdentity{TenantID: 1, CustomerID: 1}
+
+func (f *fakeRepo) FindStoreTenant(storeID int64) (int64, error) {
+	t, ok := f.storeTenants[storeID]
 	if !ok {
+		return 0, gorm.ErrRecordNotFound
+	}
+	return t, nil
+}
+
+func (f *fakeRepo) FindPetOwnerID(tenantID, petID int64) (int64, error) {
+	owner, ok := f.petOwners[petID]
+	if !ok || tenantID != 1 {
 		return 0, gorm.ErrRecordNotFound
 	}
 	return owner, nil
@@ -36,35 +52,50 @@ const testSecret = "test-wx-secret"
 
 func int64Ptr(v int64) *int64 { return &v }
 
-func (f *fakeRepo) FindCustomerByOpenID(openID string) (*member.Customer, error) {
-	if f.customer == nil {
-		return nil, gorm.ErrRecordNotFound
+func (f *fakeRepo) FindCustomerByOpenID(tenantID int64, openID string) (*member.Customer, error) {
+	for _, c := range f.customers {
+		if c.TenantID == tenantID && c.WechatOpenID == openID {
+			return c, nil
+		}
 	}
-	return f.customer, nil
+	return nil, gorm.ErrRecordNotFound
+}
+
+func (f *fakeRepo) FindEntryTier(tenantID int64) (int64, error) {
+	if _, ok := map[int64]bool{1: true, 2: true}[tenantID]; !ok {
+		return 0, gorm.ErrRecordNotFound
+	}
+	return tenantID * 10, nil // tier 10 in tenant 1, tier 20 in tenant 2
 }
 
 func (f *fakeRepo) CreateCustomer(c *member.Customer) error {
-	c.ID = 1
+	c.ID = int64(len(f.customers) + 1)
 	f.customer = c
+	f.customers = append(f.customers, c)
 	return nil
 }
 
-func (f *fakeRepo) ListBookableOfferings(storeID int64) ([]ServiceOffering, error) {
+func (f *fakeRepo) ListBookableOfferings(tenantID, storeID int64) ([]ServiceOffering, error) {
+	if tenantID != 1 {
+		return nil, nil
+	}
 	return []ServiceOffering{*f.offering}, nil
 }
 
-func (f *fakeRepo) FindOffering(id, storeID int64) (*ServiceOffering, error) {
-	if f.offering == nil || f.offering.ID != id {
+func (f *fakeRepo) FindOffering(tenantID, id, storeID int64) (*ServiceOffering, error) {
+	if f.offering == nil || f.offering.ID != id || tenantID != 1 {
 		return nil, gorm.ErrRecordNotFound
 	}
 	return f.offering, nil
 }
 
 type fakeAppointmentCreator struct {
-	req appointment.CreateAppointmentRequest
+	tenantID int64
+	req      appointment.CreateAppointmentRequest
 }
 
-func (f *fakeAppointmentCreator) Create(req appointment.CreateAppointmentRequest) (*appointment.Appointment, error) {
+func (f *fakeAppointmentCreator) Create(tenantID int64, req appointment.CreateAppointmentRequest) (*appointment.Appointment, error) {
+	f.tenantID = tenantID
 	f.req = req
 	return &appointment.Appointment{ID: 99, StoreID: req.StoreID, CustomerID: &req.CustomerID, Source: req.Source}, nil
 }
@@ -74,7 +105,7 @@ type fakeSettingsProvider struct {
 	err      error
 }
 
-func (f fakeSettingsProvider) GetAll(storeID int64) (map[string]interface{}, error) {
+func (f fakeSettingsProvider) GetAll(tenantID, storeID int64) (map[string]interface{}, error) {
 	return f.settings, f.err
 }
 
@@ -92,6 +123,9 @@ func TestMockLoginCreatesCustomerForCode(t *testing.T) {
 	if repo.customer.Source != 2 {
 		t.Fatalf("customer source = %d, want 2", repo.customer.Source)
 	}
+	if repo.customer.TierID != 10 || repo.customer.TenantID != 1 {
+		t.Fatalf("new customer tier %d tenant %d, want the tenant's entry tier 10 in tenant 1", repo.customer.TierID, repo.customer.TenantID)
+	}
 }
 
 func TestCreateAppointmentUsesAppointmentRules(t *testing.T) {
@@ -100,7 +134,7 @@ func TestCreateAppointmentUsesAppointmentRules(t *testing.T) {
 	svc := NewService(repo, appt)
 	start := time.Date(2026, 6, 3, 10, 0, 0, 0, time.UTC)
 
-	_, err := svc.CreateAppointment(1, CreateAppointmentRequest{
+	_, err := svc.CreateAppointment(me, CreateAppointmentRequest{
 		StoreID: 1, PetID: 2, ScheduledStart: start, ServiceOfferingID: 8,
 	})
 	if err != nil {
@@ -118,7 +152,7 @@ func TestCreateAppointmentRejectsWhenOnlineBookingDisabled(t *testing.T) {
 		settings: map[string]interface{}{"feature.online_booking_enabled": false},
 	}))
 
-	_, err := svc.CreateAppointment(1, CreateAppointmentRequest{
+	_, err := svc.CreateAppointment(me, CreateAppointmentRequest{
 		StoreID: 1, PetID: 2, ScheduledStart: time.Date(2026, 6, 3, 10, 0, 0, 0, time.UTC), ServiceOfferingID: 8,
 	})
 	if err == nil {
@@ -134,7 +168,7 @@ func TestCancelAppointmentRejectsLateCancellation(t *testing.T) {
 		appt: &appointment.Appointment{ID: 99, StoreID: 1, CustomerID: int64Ptr(1), ScheduledStart: time.Now().UTC().Add(90 * time.Minute)},
 	})
 
-	err := svc.CancelAppointment(1, 1, 99, time.Now().UTC())
+	err := svc.CancelAppointment(me, 1, 99, time.Now().UTC())
 	if err == nil {
 		t.Fatal("expected late cancellation error")
 	}
@@ -147,7 +181,7 @@ func TestCancelAppointmentUsesConfiguredDeadline(t *testing.T) {
 		settings: map[string]interface{}{"appointment.cancel_deadline_hours": float64(1)},
 	}))
 
-	err := svc.CancelAppointment(1, 1, 99, time.Now().UTC())
+	err := svc.CancelAppointment(me, 1, 99, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("CancelAppointment error = %v", err)
 	}
@@ -158,15 +192,15 @@ type fakeLateCancelAppointmentService struct {
 	transitions int
 }
 
-func (f *fakeLateCancelAppointmentService) Create(req appointment.CreateAppointmentRequest) (*appointment.Appointment, error) {
+func (f *fakeLateCancelAppointmentService) Create(tenantID int64, req appointment.CreateAppointmentRequest) (*appointment.Appointment, error) {
 	return nil, errors.New("not used")
 }
 
-func (f *fakeLateCancelAppointmentService) GetByID(id, storeID int64) (*appointment.Appointment, error) {
+func (f *fakeLateCancelAppointmentService) GetByID(tenantID, id, storeID int64) (*appointment.Appointment, error) {
 	return f.appt, nil
 }
 
-func (f *fakeLateCancelAppointmentService) Transition(id, storeID int64, action string) error {
+func (f *fakeLateCancelAppointmentService) Transition(tenantID, id, storeID int64, action string) error {
 	f.transitions++
 	return nil
 }
@@ -179,15 +213,15 @@ func TestMockLoginIssuesVerifiableToken(t *testing.T) {
 		t.Fatalf("MockLogin error = %v", err)
 	}
 	got, err := svc.ParseCustomerToken(resp.Token)
-	if err != nil || got != resp.CustomerID {
-		t.Fatalf("ParseCustomerToken = %d, %v; want %d", got, err, resp.CustomerID)
+	if err != nil || got.CustomerID != resp.CustomerID || got.TenantID != 1 {
+		t.Fatalf("ParseCustomerToken = %+v, %v; want customer %d of tenant 1", got, err, resp.CustomerID)
 	}
 }
 
 func TestParseCustomerTokenRejectsForgedTokens(t *testing.T) {
 	svc := NewService(newFakeRepo(), nil, WithTokenSecret(testSecret))
 	other := NewService(newFakeRepo(), nil, WithTokenSecret("another-secret"))
-	forged, err := other.issueCustomerToken(1)
+	forged, err := other.issueCustomerToken(1, 1)
 	if err != nil {
 		t.Fatalf("issueCustomerToken error = %v", err)
 	}
@@ -212,7 +246,7 @@ func TestCancelAppointmentRejectsOtherCustomersAppointment(t *testing.T) {
 	}
 	svc := NewService(newFakeRepo(), appts)
 
-	if err := svc.CancelAppointment(1, 1, 99, time.Now().UTC()); err == nil {
+	if err := svc.CancelAppointment(me, 1, 99, time.Now().UTC()); err == nil {
 		t.Fatal("expected error when cancelling another customer's appointment")
 	}
 	if appts.transitions != 0 {
@@ -227,7 +261,7 @@ func TestCreateAppointmentRejectsOtherCustomersPet(t *testing.T) {
 	svc := NewService(repo, appt)
 
 	for _, petID := range []int64{5, 404} {
-		_, err := svc.CreateAppointment(1, CreateAppointmentRequest{
+		_, err := svc.CreateAppointment(me, CreateAppointmentRequest{
 			StoreID: 1, PetID: petID, ScheduledStart: time.Date(2026, 6, 3, 10, 0, 0, 0, time.UTC), ServiceOfferingID: 8,
 		})
 		if err == nil {
@@ -236,5 +270,72 @@ func TestCreateAppointmentRejectsOtherCustomersPet(t *testing.T) {
 	}
 	if appt.req.StoreID != 0 {
 		t.Fatalf("appointment should not be created: %#v", appt.req)
+	}
+}
+
+func TestLoginKeepsTenantsApart(t *testing.T) {
+	repo := newFakeRepo()
+	svc := NewService(repo, nil, WithTokenSecret(testSecret))
+
+	a, err := svc.MockLogin(LoginRequest{Code: "same-openid", StoreID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := svc.MockLogin(LoginRequest{Code: "same-openid", StoreID: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.CustomerID == b.CustomerID {
+		t.Fatal("one openid in two tenants must be two customers")
+	}
+	whoB, _ := svc.ParseCustomerToken(b.Token)
+	if whoB.TenantID != 2 || repo.customers[1].TenantID != 2 {
+		t.Fatalf("tenant 2 login: token tenant %d, customer tenant %d", whoB.TenantID, repo.customers[1].TenantID)
+	}
+	again, _ := svc.MockLogin(LoginRequest{Code: "same-openid", StoreID: 1})
+	if again.CustomerID != a.CustomerID {
+		t.Fatal("logging in again created another customer")
+	}
+	if _, err := svc.MockLogin(LoginRequest{Code: "x", StoreID: 404}); err == nil {
+		t.Fatal("login at an unknown store succeeded")
+	}
+}
+
+func TestCustomerCannotUseAnotherTenantsStore(t *testing.T) {
+	appt := &fakeAppointmentCreator{}
+	svc := NewService(newFakeRepo(), appt)
+	start := time.Date(2026, 6, 3, 10, 0, 0, 0, time.UTC)
+
+	_, err := svc.CreateAppointment(me, CreateAppointmentRequest{StoreID: 2, PetID: 2, ScheduledStart: start, ServiceOfferingID: 8})
+	if err == nil || appt.req.StoreID != 0 {
+		t.Fatalf("booking at another tenant's store: err=%v req=%#v", err, appt.req)
+	}
+	_, missing := svc.CreateAppointment(me, CreateAppointmentRequest{StoreID: 404, PetID: 2, ScheduledStart: start, ServiceOfferingID: 8})
+	if err.Error() != missing.Error() {
+		t.Fatalf("another tenant's store (%v) must look like a missing one (%v)", err, missing)
+	}
+
+	cancel := &fakeLateCancelAppointmentService{appt: &appointment.Appointment{ID: 99, StoreID: 2, CustomerID: int64Ptr(1),
+		ScheduledStart: time.Now().UTC().Add(48 * time.Hour)}}
+	if err := NewService(newFakeRepo(), cancel).CancelAppointment(me, 2, 99, time.Now().UTC()); err == nil || cancel.transitions != 0 {
+		t.Fatalf("cancel at another tenant's store: err=%v transitions=%d", err, cancel.transitions)
+	}
+
+	if _, err := svc.CreateAppointment(me, CreateAppointmentRequest{StoreID: 1, PetID: 2, ScheduledStart: start, ServiceOfferingID: 8}); err != nil {
+		t.Fatal(err)
+	}
+	if appt.tenantID != 1 {
+		t.Fatalf("appointment created in tenant %d, want 1", appt.tenantID)
+	}
+}
+
+func TestCustomerTokenWithoutTenantIsRefused(t *testing.T) {
+	svc := NewService(newFakeRepo(), nil, WithTokenSecret(testSecret))
+	old, err := svc.issueCustomerToken(0, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ParseCustomerToken(old); err == nil {
+		t.Fatal("a token without tenant was accepted")
 	}
 }

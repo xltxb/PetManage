@@ -51,7 +51,7 @@ func (h *Handler) ServiceOfferings(c *gin.Context) {
 }
 
 func (h *Handler) CreateAppointment(c *gin.Context) {
-	customerID, err := h.customerIDFromHeader(c)
+	who, err := h.customerFromHeader(c)
 	if err != nil {
 		response.Error(c, apperr.Unauthorized("无效的小程序登录态"))
 		return
@@ -63,7 +63,7 @@ func (h *Handler) CreateAppointment(c *gin.Context) {
 		return
 	}
 
-	appt, err := h.svc.CreateAppointment(customerID, req)
+	appt, err := h.svc.CreateAppointment(who, req)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -72,7 +72,7 @@ func (h *Handler) CreateAppointment(c *gin.Context) {
 }
 
 func (h *Handler) CancelAppointment(c *gin.Context) {
-	customerID, err := h.customerIDFromHeader(c)
+	who, err := h.customerFromHeader(c)
 	if err != nil {
 		response.Error(c, apperr.Unauthorized("无效的小程序登录态"))
 		return
@@ -88,17 +88,17 @@ func (h *Handler) CancelAppointment(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.CancelAppointment(customerID, storeID, appointmentID, time.Now().UTC()); err != nil {
+	if err := h.svc.CancelAppointment(who, storeID, appointmentID, time.Now().UTC()); err != nil {
 		writeError(c, err)
 		return
 	}
 	response.Success(c, nil)
 }
 
-func (h *Handler) customerIDFromHeader(c *gin.Context) (int64, error) {
+func (h *Handler) customerFromHeader(c *gin.Context) (CustomerIdentity, error) {
 	parts := strings.SplitN(c.GetHeader("Authorization"), " ", 2)
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "bearer") || parts[1] == "" {
-		return 0, errors.New("missing customer token")
+		return CustomerIdentity{}, errors.New("missing customer token")
 	}
 	return h.svc.ParseCustomerToken(parts[1])
 }

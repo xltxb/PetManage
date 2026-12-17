@@ -5,6 +5,7 @@ import "time"
 // Pet mirrors the pets table.
 type Pet struct {
 	ID         int64      `gorm:"primaryKey" json:"id"`
+	TenantID   int64      `json:"-"`
 	CustomerID int64      `json:"customer_id"`
 	Name       string     `gorm:"size:64" json:"name"`
 	Species    int16      `json:"species"`
@@ -29,6 +30,7 @@ func (Pet) TableName() string { return "pets" }
 // HealthRecord mirrors pet_health_records.
 type HealthRecord struct {
 	ID          int64      `gorm:"primaryKey" json:"id"`
+	TenantID    int64      `json:"-"`
 	PetID       int64      `json:"pet_id"`
 	Type        string     `gorm:"size:16" json:"type"`
 	Title       string     `gorm:"size:128" json:"title"`
@@ -44,6 +46,7 @@ func (HealthRecord) TableName() string { return "pet_health_records" }
 // WeightRecord mirrors pet_weight_records.
 type WeightRecord struct {
 	ID         int64     `gorm:"primaryKey" json:"id"`
+	TenantID   int64     `json:"-"`
 	PetID      int64     `json:"pet_id"`
 	WeightG    int       `json:"weight_g"`
 	RecordedAt time.Time `json:"recorded_at"`
@@ -53,8 +56,8 @@ func (WeightRecord) TableName() string { return "pet_weight_records" }
 
 // Species constants
 const (
-	SpeciesDog = 1
-	SpeciesCat = 2
+	SpeciesDog   = 1
+	SpeciesCat   = 2
 	SpeciesOther = 9
 )
 

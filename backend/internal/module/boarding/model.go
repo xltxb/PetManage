@@ -5,6 +5,7 @@ import "time"
 // BoardingRoom mirrors the boarding_rooms table.
 type BoardingRoom struct {
 	ID         int64  `gorm:"primaryKey" json:"id"`
+	TenantID   int64  `json:"-"`
 	StoreID    int64  `json:"store_id"`
 	RoomTypeID int64  `json:"room_type_id"`
 	Code       string `gorm:"size:16" json:"code"`
@@ -17,6 +18,7 @@ func (BoardingRoom) TableName() string { return "boarding_rooms" }
 // BoardingOrder mirrors the boarding_orders table.
 type BoardingOrder struct {
 	ID               int64      `gorm:"primaryKey" json:"id"`
+	TenantID         int64      `json:"-"`
 	StoreID          int64      `json:"store_id"`
 	CustomerID       int64      `json:"customer_id"`
 	PetID            int64      `json:"pet_id"`
@@ -42,27 +44,28 @@ func (BoardingOrder) TableName() string { return "boarding_orders" }
 
 // CareLog mirrors the boarding_care_logs table.
 type CareLog struct {
-	ID               int64      `gorm:"primaryKey" json:"id"`
-	BoardingOrderID  int64      `json:"boarding_order_id"`
-	StoreID          int64      `json:"store_id"`
-	Task             string     `gorm:"size:16" json:"task"`
-	Status           string     `gorm:"size:8;default:pending" json:"status"`
-	DoneAt           *time.Time `json:"done_at"`
-	OperatorID       *int64     `json:"operator_id"`
-	Note             string     `gorm:"size:255" json:"note"`
-	PhotoURL         string     `gorm:"size:255" json:"photo_url"`
-	LogDate          time.Time  `json:"log_date"`
-	CreatedAt        time.Time  `json:"created_at"`
+	ID              int64      `gorm:"primaryKey" json:"id"`
+	TenantID        int64      `json:"-"`
+	BoardingOrderID int64      `json:"boarding_order_id"`
+	StoreID         int64      `json:"store_id"`
+	Task            string     `gorm:"size:16" json:"task"`
+	Status          string     `gorm:"size:8;default:pending" json:"status"`
+	DoneAt          *time.Time `json:"done_at"`
+	OperatorID      *int64     `json:"operator_id"`
+	Note            string     `gorm:"size:255" json:"note"`
+	PhotoURL        string     `gorm:"size:255" json:"photo_url"`
+	LogDate         time.Time  `json:"log_date"`
+	CreatedAt       time.Time  `json:"created_at"`
 }
 
 func (CareLog) TableName() string { return "boarding_care_logs" }
 
 // Order statuses
 const (
-	StatusBooked    = "booked"
-	StatusCheckedIn = "checked_in"
+	StatusBooked     = "booked"
+	StatusCheckedIn  = "checked_in"
 	StatusCheckedOut = "checked_out"
-	StatusCancelled = "cancelled"
+	StatusCancelled  = "cancelled"
 )
 
 // Room statuses

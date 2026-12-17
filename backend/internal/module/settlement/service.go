@@ -20,20 +20,20 @@ type Service struct {
 }
 
 type MemberEffects interface {
-	WalletConsume(customerID, amount, storeID, operatorID int64, remark string) error
-	WalletRefund(customerID, amount, storeID, operatorID, settlementID int64, remark string) error
-	EarnPoints(customerID, amountPaid, storeID, operatorID int64, refType string, refID int64) (int64, error)
-	ApplyPaidSpend(customerID, amountPaid, storeID, operatorID int64, refType string, refID int64) error
-	ReverseSettlement(customerID, amountPaid, storeID, operatorID int64, refID int64) error
+	WalletConsume(tenantID, customerID, amount, storeID, operatorID int64, remark string) error
+	WalletRefund(tenantID, customerID, amount, storeID, operatorID, settlementID int64, remark string) error
+	EarnPoints(tenantID, customerID, amountPaid, storeID, operatorID int64, refType string, refID int64) (int64, error)
+	ApplyPaidSpend(tenantID, customerID, amountPaid, storeID, operatorID int64, refType string, refID int64) error
+	ReverseSettlement(tenantID, customerID, amountPaid, storeID, operatorID int64, refID int64) error
 }
 
 type InventoryEffects interface {
-	SaleOut(storeID, productID int64, quantity int, operatorID int64, refType string, refID int64) error
-	ReverseSaleOut(storeID, productID int64, quantity int, operatorID int64, refType string, refID int64) error
+	SaleOut(tenantID, storeID, productID int64, quantity int, operatorID int64, refType string, refID int64) error
+	ReverseSaleOut(tenantID, storeID, productID int64, quantity int, operatorID int64, refType string, refID int64) error
 }
 
 type PrintJobs interface {
-	CreateReceipt(storeID, settlementID, operatorID int64, content map[string]interface{}) error
+	CreateReceipt(tenantID, storeID, settlementID, operatorID int64, content map[string]interface{}) error
 }
 
 // Deps are the collaborators one settlement operation writes through.
@@ -94,8 +94,10 @@ func (s *Service) inTx(fn func(Deps) error) error {
 	return apperr.Internal(err)
 }
 
-// Create creates a new settlement with items.
-func (s *Service) Create(req CreateSettlementRequest) (*Settlement, error) {
+// Create creates a new settlement with items in tenantID. The customer and
+// every item's source must belong to the tenant (store-level sources also to
+// req.StoreID); otherwise it fails as not found.
+func (s *Service) Create(tenantID int64, req CreateSettlementRequest) (*Settlement, error) {
 	if len(req.Items) == 0 {
 		return nil, apperr.BadRequest("结算单至少需要一个项目")
 	}
@@ -116,6 +118,7 @@ func (s *Service) Create(req CreateSettlementRequest) (*Settlement, error) {
 	}
 
 	settlement := &Settlement{
+		TenantID:    tenantID,
 		StoreID:     req.StoreID,
 		Code:        GenerateCode(),
 		CustomerID:  customerID,
@@ -126,13 +129,17 @@ func (s *Service) Create(req CreateSettlementRequest) (*Settlement, error) {
 	}
 
 	err := s.inTx(func(d Deps) error {
-		if err := d.Repo.Create(settlement); err != nil {
+		if err := verifyReferences(d, tenantID, req); err != nil {
+			return err
+		}
+		if err := d.Repo.Create(tenantID, settlement); err != nil {
 			return apperr.Internal(err)
 		}
 		items := make([]SettlementItem, len(req.Items))
 		for i, item := range req.Items {
 			qty := itemQuantity(item)
 			items[i] = SettlementItem{
+				TenantID:     tenantID,
 				SettlementID: settlement.ID,
 				SourceType:   item.SourceType,
 				SourceID:     item.SourceID,
@@ -142,7 +149,7 @@ func (s *Service) Create(req CreateSettlementRequest) (*Settlement, error) {
 				Amount:       item.UnitPrice * int64(qty),
 			}
 		}
-		if err := d.Repo.CreateItems(items); err != nil {
+		if err := d.Repo.CreateItems(tenantID, items); err != nil {
 			return apperr.Internal(err)
 		}
 		return nil
@@ -161,9 +168,49 @@ func itemQuantity(item SettlementItemRequest) int {
 	return item.Quantity
 }
 
-// lockSettlement loads a settlement in storeID and locks its row.
-func lockSettlement(d Deps, id, storeID int64) (*Settlement, error) {
-	settlement, err := d.Repo.FindByIDForUpdate(id, storeID)
+// verifyReferences checks that the customer and item sources of a new
+// settlement belong to the tenant. Another tenant's row reads as missing.
+func verifyReferences(d Deps, tenantID int64, req CreateSettlementRequest) error {
+	if req.CustomerID > 0 {
+		ok, err := d.Repo.CustomerExists(tenantID, req.CustomerID)
+		if err != nil {
+			return apperr.Internal(err)
+		}
+		if !ok {
+			return apperr.NotFound("会员不存在")
+		}
+	}
+	for _, item := range req.Items {
+		if item.SourceID <= 0 {
+			continue
+		}
+		ok, err := d.Repo.SourceExists(tenantID, req.StoreID, item.SourceType, item.SourceID)
+		if err != nil {
+			return apperr.Internal(err)
+		}
+		if !ok {
+			return apperr.NotFound(sourceNotFoundMessage(item.SourceType))
+		}
+	}
+	return nil
+}
+
+func sourceNotFoundMessage(sourceType string) string {
+	switch sourceType {
+	case "product":
+		return "商品不存在"
+	case "appointment":
+		return "预约不存在"
+	case "boarding_order":
+		return "寄养订单不存在"
+	default:
+		return "结算项目来源不存在"
+	}
+}
+
+// lockSettlement loads a settlement of tenantID in storeID and locks its row.
+func lockSettlement(d Deps, tenantID, id, storeID int64) (*Settlement, error) {
+	settlement, err := d.Repo.FindByIDForUpdate(tenantID, id, storeID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, apperr.NotFound("结算单不存在")
@@ -175,14 +222,14 @@ func lockSettlement(d Deps, id, storeID int64) (*Settlement, error) {
 
 // Pay processes payment for a settlement. The amount must equal the amount
 // due. All side effects commit together or not at all.
-func (s *Service) Pay(id, storeID int64, amount int64, method string, operatorID int64) error {
+func (s *Service) Pay(tenantID, id, storeID int64, amount int64, method string, operatorID int64) error {
 	// Online payment methods return not-enabled error (dev doc §11)
 	if method == PayWechat || method == PayAlipay {
 		return apperr.New(errcode.PaymentNotEnabled, "线上支付未开通，请选择其他方式")
 	}
 
 	return s.inTx(func(d Deps) error {
-		settlement, err := lockSettlement(d, id, storeID)
+		settlement, err := lockSettlement(d, tenantID, id, storeID)
 		if err != nil {
 			return err
 		}
@@ -198,18 +245,18 @@ func (s *Service) Pay(id, storeID int64, amount int64, method string, operatorID
 			if settlement.CustomerID == nil || d.Members == nil {
 				return apperr.BadRequest("储值支付需要关联会员")
 			}
-			if err := d.Members.WalletConsume(*settlement.CustomerID, amount, settlement.StoreID, operatorID, "结算消费 "+settlement.Code); err != nil {
+			if err := d.Members.WalletConsume(tenantID, *settlement.CustomerID, amount, settlement.StoreID, operatorID, "结算消费 "+settlement.Code); err != nil {
 				return err
 			}
 		}
 
-		items, err := d.Repo.FindItems(id)
+		items, err := d.Repo.FindItems(tenantID, id)
 		if err != nil {
 			return apperr.Internal(err)
 		}
 		for _, item := range items {
 			if item.SourceType == "product" && d.Inventory != nil {
-				if err := d.Inventory.SaleOut(settlement.StoreID, item.SourceID, item.Quantity, operatorID, "settlement", settlement.ID); err != nil {
+				if err := d.Inventory.SaleOut(tenantID, settlement.StoreID, item.SourceID, item.Quantity, operatorID, "settlement", settlement.ID); err != nil {
 					return err
 				}
 			}
@@ -219,11 +266,12 @@ func (s *Service) Pay(id, storeID int64, amount int64, method string, operatorID
 		settlement.Status = StatusPaid
 		settlement.PaidAmount = amount
 		settlement.PaidAt = &now
-		if err := d.Repo.Update(settlement); err != nil {
+		if err := d.Repo.Update(tenantID, settlement); err != nil {
 			return apperr.Internal(err)
 		}
 
-		if err := d.Repo.CreatePayment(&Payment{
+		if err := d.Repo.CreatePayment(tenantID, &Payment{
+			TenantID:     tenantID,
 			SettlementID: id,
 			Method:       method,
 			Amount:       amount,
@@ -234,16 +282,16 @@ func (s *Service) Pay(id, storeID int64, amount int64, method string, operatorID
 		}
 
 		if settlement.CustomerID != nil && d.Members != nil {
-			if err := d.Members.ApplyPaidSpend(*settlement.CustomerID, amount, settlement.StoreID, operatorID, "settlement", settlement.ID); err != nil {
+			if err := d.Members.ApplyPaidSpend(tenantID, *settlement.CustomerID, amount, settlement.StoreID, operatorID, "settlement", settlement.ID); err != nil {
 				return err
 			}
-			if _, err := d.Members.EarnPoints(*settlement.CustomerID, amount, settlement.StoreID, operatorID, "settlement", settlement.ID); err != nil {
+			if _, err := d.Members.EarnPoints(tenantID, *settlement.CustomerID, amount, settlement.StoreID, operatorID, "settlement", settlement.ID); err != nil {
 				return err
 			}
 		}
 
 		if d.Prints != nil {
-			return d.Prints.CreateReceipt(settlement.StoreID, settlement.ID, operatorID, map[string]interface{}{
+			return d.Prints.CreateReceipt(tenantID, settlement.StoreID, settlement.ID, operatorID, map[string]interface{}{
 				"code":        settlement.Code,
 				"paid_amount": amount,
 				"method":      method,
@@ -255,9 +303,9 @@ func (s *Service) Pay(id, storeID int64, amount int64, method string, operatorID
 
 // Refund refunds a paid settlement, returns wallet payments to the wallet,
 // reverses member and stock effects, and creates a red-ink reversal.
-func (s *Service) Refund(id, storeID int64, operatorID int64, reason string) error {
+func (s *Service) Refund(tenantID, id, storeID int64, operatorID int64, reason string) error {
 	return s.inTx(func(d Deps) error {
-		settlement, err := lockSettlement(d, id, storeID)
+		settlement, err := lockSettlement(d, tenantID, id, storeID)
 		if err != nil {
 			return err
 		}
@@ -269,17 +317,17 @@ func (s *Service) Refund(id, storeID int64, operatorID int64, reason string) err
 			return apperr.New(errcode.StateTransitionInvalid, "红冲单不可退款")
 		}
 
-		items, err := d.Repo.FindItems(id)
+		items, err := d.Repo.FindItems(tenantID, id)
 		if err != nil {
 			return apperr.Internal(err)
 		}
-		payments, err := d.Repo.FindPayments(id)
+		payments, err := d.Repo.FindPayments(tenantID, id)
 		if err != nil {
 			return apperr.Internal(err)
 		}
 
 		settlement.Status = StatusRefunded
-		if err := d.Repo.Update(settlement); err != nil {
+		if err := d.Repo.Update(tenantID, settlement); err != nil {
 			return apperr.Internal(err)
 		}
 
@@ -290,20 +338,20 @@ func (s *Service) Refund(id, storeID int64, operatorID int64, reason string) err
 			if settlement.CustomerID == nil || d.Members == nil {
 				return apperr.Internal(errors.New("wallet payment without member to refund"))
 			}
-			if err := d.Members.WalletRefund(*settlement.CustomerID, p.Amount, settlement.StoreID, operatorID, settlement.ID, "退款 "+settlement.Code); err != nil {
+			if err := d.Members.WalletRefund(tenantID, *settlement.CustomerID, p.Amount, settlement.StoreID, operatorID, settlement.ID, "退款 "+settlement.Code); err != nil {
 				return err
 			}
 		}
 
 		if settlement.CustomerID != nil && d.Members != nil {
-			if err := d.Members.ReverseSettlement(*settlement.CustomerID, settlement.PaidAmount, settlement.StoreID, operatorID, settlement.ID); err != nil {
+			if err := d.Members.ReverseSettlement(tenantID, *settlement.CustomerID, settlement.PaidAmount, settlement.StoreID, operatorID, settlement.ID); err != nil {
 				return err
 			}
 		}
 
 		for _, item := range items {
 			if item.SourceType == "product" && d.Inventory != nil {
-				if err := d.Inventory.ReverseSaleOut(settlement.StoreID, item.SourceID, item.Quantity, operatorID, "settlement_refund", settlement.ID); err != nil {
+				if err := d.Inventory.ReverseSaleOut(tenantID, settlement.StoreID, item.SourceID, item.Quantity, operatorID, "settlement_refund", settlement.ID); err != nil {
 					return err
 				}
 			}
@@ -312,6 +360,7 @@ func (s *Service) Refund(id, storeID int64, operatorID int64, reason string) err
 		// Create red-ink reversal settlement
 		now := time.Now().UTC()
 		reversal := &Settlement{
+			TenantID:    tenantID,
 			StoreID:     settlement.StoreID,
 			Code:        GenerateCode(),
 			CustomerID:  settlement.CustomerID,
@@ -323,7 +372,7 @@ func (s *Service) Refund(id, storeID int64, operatorID int64, reason string) err
 			PaidAt:      &now,
 			Remark:      "退款: " + reason + " (原单: " + settlement.Code + ")",
 		}
-		if err := d.Repo.Create(reversal); err != nil {
+		if err := d.Repo.Create(tenantID, reversal); err != nil {
 			return apperr.Internal(err)
 		}
 		return nil
@@ -331,9 +380,9 @@ func (s *Service) Refund(id, storeID int64, operatorID int64, reason string) err
 }
 
 // Void voids an unpaid settlement.
-func (s *Service) Void(id, storeID int64) error {
+func (s *Service) Void(tenantID, id, storeID int64) error {
 	return s.inTx(func(d Deps) error {
-		settlement, err := lockSettlement(d, id, storeID)
+		settlement, err := lockSettlement(d, tenantID, id, storeID)
 		if err != nil {
 			return err
 		}
@@ -341,7 +390,7 @@ func (s *Service) Void(id, storeID int64) error {
 			return apperr.New(errcode.StateTransitionInvalid, "仅可作废未支付的结算单")
 		}
 		settlement.Status = StatusVoid
-		if err := d.Repo.Update(settlement); err != nil {
+		if err := d.Repo.Update(tenantID, settlement); err != nil {
 			return apperr.Internal(err)
 		}
 		return nil

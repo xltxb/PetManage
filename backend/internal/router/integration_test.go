@@ -107,8 +107,8 @@ func (e *testEnv) newCustomer(t *testing.T, wallet int64) int64 {
 	t.Helper()
 	phone := fmt.Sprintf("it%d", time.Now().UnixNano()%1_000_000_000_000)
 	var id int64
-	err := e.db.Raw(`INSERT INTO customers (name, phone, tier_id, wallet_balance, register_store_id)
-		VALUES ('集成测试', ?, 1, ?, ?) RETURNING id`, phone, wallet, testStoreID).Scan(&id).Error
+	err := e.db.Raw(`INSERT INTO customers (tenant_id, name, phone, tier_id, wallet_balance, register_store_id)
+		VALUES (1, '集成测试', ?, 1, ?, ?) RETURNING id`, phone, wallet, testStoreID).Scan(&id).Error
 	if err != nil {
 		t.Fatalf("insert customer: %v", err)
 	}
@@ -119,12 +119,12 @@ func (e *testEnv) newCustomer(t *testing.T, wallet int64) int64 {
 func (e *testEnv) newProduct(t *testing.T, stock int) int64 {
 	t.Helper()
 	var id int64
-	err := e.db.Raw(`INSERT INTO products (sku, name, price) VALUES (?, '集成测试商品', 1000) RETURNING id`,
+	err := e.db.Raw(`INSERT INTO products (tenant_id, sku, name, price) VALUES (1, ?, '集成测试商品', 1000) RETURNING id`,
 		fmt.Sprintf("IT%d", time.Now().UnixNano())).Scan(&id).Error
 	if err != nil {
 		t.Fatalf("insert product: %v", err)
 	}
-	if err := e.db.Exec(`INSERT INTO inventory (store_id, product_id, quantity) VALUES (?, ?, ?)`,
+	if err := e.db.Exec(`INSERT INTO inventory (tenant_id, store_id, product_id, quantity) VALUES (1, ?, ?, ?)`,
 		testStoreID, id, stock).Error; err != nil {
 		t.Fatalf("insert inventory: %v", err)
 	}
@@ -291,12 +291,12 @@ func TestIntegrationConcurrentCheckInTakesRoomOnce(t *testing.T) {
 	e := newTestEnv(t)
 	customer := e.newCustomer(t, 0)
 	var pet int64
-	if err := e.db.Raw(`INSERT INTO pets (customer_id, name) VALUES (?, '集成测试宠物') RETURNING id`, customer).Scan(&pet).Error; err != nil {
+	if err := e.db.Raw(`INSERT INTO pets (tenant_id, customer_id, name) VALUES (1, ?, '集成测试宠物') RETURNING id`, customer).Scan(&pet).Error; err != nil {
 		t.Fatalf("insert pet: %v", err)
 	}
 	var room int64
-	if err := e.db.Raw(`INSERT INTO boarding_rooms (store_id, room_type_id, code, status)
-		SELECT ?, id, ?, 'free' FROM room_types WHERE store_id = ? ORDER BY id LIMIT 1 RETURNING id`,
+	if err := e.db.Raw(`INSERT INTO boarding_rooms (tenant_id, store_id, room_type_id, code, status)
+		SELECT tenant_id, ?, id, ?, 'free' FROM room_types WHERE store_id = ? ORDER BY id LIMIT 1 RETURNING id`,
 		testStoreID, fmt.Sprintf("T%d", time.Now().UnixNano()%1_000_000), testStoreID).Scan(&room).Error; err != nil || room == 0 {
 		t.Fatalf("insert room: %v (id %d)", err, room)
 	}
@@ -335,10 +335,10 @@ func TestIntegrationCheckOutCreatesOneSettlement(t *testing.T) {
 	e := newTestEnv(t)
 	customer := e.newCustomer(t, 0)
 	var pet int64
-	e.db.Raw(`INSERT INTO pets (customer_id, name) VALUES (?, '集成测试宠物') RETURNING id`, customer).Scan(&pet)
+	e.db.Raw(`INSERT INTO pets (tenant_id, customer_id, name) VALUES (1, ?, '集成测试宠物') RETURNING id`, customer).Scan(&pet)
 	var room int64
-	e.db.Raw(`INSERT INTO boarding_rooms (store_id, room_type_id, code, status)
-		SELECT ?, id, ?, 'free' FROM room_types WHERE store_id = ? ORDER BY id LIMIT 1 RETURNING id`,
+	e.db.Raw(`INSERT INTO boarding_rooms (tenant_id, store_id, room_type_id, code, status)
+		SELECT tenant_id, ?, id, ?, 'free' FROM room_types WHERE store_id = ? ORDER BY id LIMIT 1 RETURNING id`,
 		testStoreID, fmt.Sprintf("C%d", time.Now().UnixNano()%1_000_000), testStoreID).Scan(&room)
 
 	code, resp := e.do(t, http.MethodPost, "/api/v1/boarding-orders/check-in", map[string]interface{}{
@@ -373,7 +373,7 @@ func TestIntegrationCheckOutCreatesOneSettlement(t *testing.T) {
 func (e *testEnv) newStation(t *testing.T) int64 {
 	t.Helper()
 	var id int64
-	if err := e.db.Raw(`INSERT INTO stations (store_id, name) VALUES (?, '集成测试工位') RETURNING id`, testStoreID).Scan(&id).Error; err != nil {
+	if err := e.db.Raw(`INSERT INTO stations (tenant_id, store_id, name) VALUES (1, ?, '集成测试工位') RETURNING id`, testStoreID).Scan(&id).Error; err != nil {
 		t.Fatalf("insert station: %v", err)
 	}
 	return id
@@ -512,7 +512,7 @@ func TestIntegrationAppointmentPricedFromOffering(t *testing.T) {
 	station := e.newStation(t)
 	customer := e.newCustomer(t, 0)
 	var pet int64
-	e.db.Raw(`INSERT INTO pets (customer_id, name) VALUES (?, '集成测试宠物') RETURNING id`, customer).Scan(&pet)
+	e.db.Raw(`INSERT INTO pets (tenant_id, customer_id, name) VALUES (1, ?, '集成测试宠物') RETURNING id`, customer).Scan(&pet)
 	price := e.scalar(t, `SELECT price FROM service_offerings WHERE id = 1`)
 	duration := e.scalar(t, `SELECT duration_min FROM service_offerings WHERE id = 1`)
 	start := time.Date(2030, 2, 1, 2, 0, 0, 0, time.UTC)
@@ -551,7 +551,7 @@ func TestIntegrationAppointmentListShowsNames(t *testing.T) {
 	station := e.newStation(t)
 	customer := e.newCustomer(t, 0)
 	var pet int64
-	e.db.Raw(`INSERT INTO pets (customer_id, name) VALUES (?, '列表测试宠物') RETURNING id`, customer).Scan(&pet)
+	e.db.Raw(`INSERT INTO pets (tenant_id, customer_id, name) VALUES (1, ?, '列表测试宠物') RETURNING id`, customer).Scan(&pet)
 	start := time.Date(2030, 3, 1, 2, 0, 0, 0, time.UTC)
 	book := func(body map[string]interface{}) int64 {
 		code, resp := e.do(t, http.MethodPost, "/api/v1/appointments", body)
