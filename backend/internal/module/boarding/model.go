@@ -108,3 +108,22 @@ func IsValidRoomTransition(from, to string) bool {
 	}
 	return false
 }
+
+// RoomOption is a room with its type, for picking a room at check-in.
+type RoomOption struct {
+	ID            int64  `json:"id"`
+	Code          string `json:"code"`
+	Status        string `json:"status"`
+	RoomTypeID    int64  `json:"room_type_id"`
+	RoomTypeCode  string `json:"room_type_code"`
+	RoomTypeName  string `json:"room_type_name"`
+	PricePerNight int64  `json:"price_per_night"`
+}
+
+// BoardingOrderView is an order with the names the admin shows with it.
+type BoardingOrderView struct {
+	BoardingOrder
+	CustomerName string `json:"customer_name"`
+	PetName      string `json:"pet_name"`
+	RoomCode     string `json:"room_code"`
+}

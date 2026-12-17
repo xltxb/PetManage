@@ -641,3 +641,55 @@ func TestIntegrationPetDatesKeepTheirDay(t *testing.T) {
 		t.Fatalf("malformed recorded_at: status %d, want 400", code)
 	}
 }
+
+func TestIntegrationFormPickers(t *testing.T) {
+	e := newTestEnv(t)
+
+	// Rooms: every room of the store, with its type and nightly price.
+	code, resp := e.do(t, http.MethodGet, "/api/v1/boarding-orders/rooms", nil)
+	if code != http.StatusOK {
+		t.Fatalf("rooms: %d %v", code, resp)
+	}
+	rooms := resp["data"].([]interface{})
+	if want := e.scalar(t, `SELECT count(*) FROM boarding_rooms WHERE store_id = ?`, testStoreID); int64(len(rooms)) != want {
+		t.Fatalf("rooms = %d, want %d", len(rooms), want)
+	}
+	r := rooms[0].(map[string]interface{})
+	if r["code"] == "" || r["room_type_name"] == "" || r["price_per_night"].(float64) <= 0 || r["status"] == "" {
+		t.Fatalf("room = %v", r)
+	}
+
+	// Products: stocked products with name, price and quantity.
+	code, resp = e.do(t, http.MethodGet, "/api/v1/inventory/products", nil)
+	if code != http.StatusOK {
+		t.Fatalf("products: %d %v", code, resp)
+	}
+	products := resp["data"].([]interface{})
+	if want := e.scalar(t, `SELECT count(*) FROM inventory i JOIN products p ON p.id = i.product_id AND p.deleted_at IS NULL AND p.status = 1 WHERE i.store_id = ?`, testStoreID); int64(len(products)) != want || want == 0 {
+		t.Fatalf("products = %d, want %d", len(products), want)
+	}
+	p := products[0].(map[string]interface{})
+	if p["name"] == "" || p["product_id"].(float64) <= 0 {
+		t.Fatalf("product = %v", p)
+	}
+
+	// Boarding orders carry customer, pet and room names.
+	code, resp = e.do(t, http.MethodGet, "/api/v1/boarding-orders?page_size=100", nil)
+	if code != http.StatusOK {
+		t.Fatalf("boarding list: %d %v", code, resp)
+	}
+	list := resp["data"].(map[string]interface{})["list"].([]interface{})
+	if len(list) == 0 {
+		t.Fatal("no boarding orders in seed data")
+	}
+	o := list[0].(map[string]interface{})
+	var customer, pet, room string
+	e.db.Raw(`SELECT c.name FROM customers c WHERE c.id = ?`, int64(o["customer_id"].(float64))).Scan(&customer)
+	e.db.Raw(`SELECT p.name FROM pets p WHERE p.id = ?`, int64(o["pet_id"].(float64))).Scan(&pet)
+	if o["room_id"] != nil {
+		e.db.Raw(`SELECT code FROM boarding_rooms WHERE id = ?`, int64(o["room_id"].(float64))).Scan(&room)
+	}
+	if o["customer_name"] != customer || o["pet_name"] != pet || o["room_code"] != room {
+		t.Fatalf("order names = %v / %v / %v, want %s / %s / %s", o["customer_name"], o["pet_name"], o["room_code"], customer, pet, room)
+	}
+}

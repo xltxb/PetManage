@@ -15,5 +15,6 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, authSvc *auth.Service, idem 
 		inv.POST("/purchase-in", middleware.RequirePermission(authSvc, "inventory:purchase"), idem, h.PurchaseIn)
 		inv.POST("/adjust", middleware.RequirePermission(authSvc, "inventory:purchase"), idem, h.Adjust)
 		inv.GET("/alerts", middleware.RequirePermission(authSvc, "inventory:view"), h.Alerts)
+		inv.GET("/products", middleware.RequirePermission(authSvc, "inventory:view"), h.Products)
 	}
 }

@@ -82,9 +82,48 @@ func (m *mockRepo) FindCareLogs(orderID int64, date time.Time) ([]CareLog, error
 	return m.careLogs[orderID], nil
 }
 func (m *mockRepo) ListOrders(storeID int64, status string, page, pageSize int) ([]BoardingOrder, int64, error) {
-	return nil, 0, nil
+	var out []BoardingOrder
+	for _, o := range m.orders {
+		if o.StoreID == storeID && (status == "" || o.Status == status) {
+			out = append(out, *o)
+		}
+	}
+	return out, int64(len(out)), nil
 }
 func (m *mockRepo) WithTx(fn func(Repository) error) error { return fn(m) }
+func (m *mockRepo) ListRooms(storeID int64) ([]RoomOption, error) {
+	var out []RoomOption
+	for _, r := range m.rooms {
+		if r.StoreID == storeID {
+			out = append(out, RoomOption{ID: r.ID, Code: r.Code, Status: r.Status, RoomTypeID: r.RoomTypeID})
+		}
+	}
+	return out, nil
+}
+func (m *mockRepo) CustomerNames(ids []int64) (map[int64]string, error) {
+	return pick(map[int64]string{1: "王梓萱", 2: "陈睿"}, ids), nil
+}
+func (m *mockRepo) PetNames(ids []int64) (map[int64]string, error) {
+	return pick(map[int64]string{1: "布丁", 2: "奥利奥"}, ids), nil
+}
+func (m *mockRepo) RoomCodes(ids []int64) (map[int64]string, error) {
+	codes := map[int64]string{}
+	for _, id := range ids {
+		if r, ok := m.rooms[id]; ok {
+			codes[id] = r.Code
+		}
+	}
+	return codes, nil
+}
+func pick(all map[int64]string, ids []int64) map[int64]string {
+	out := map[int64]string{}
+	for _, id := range ids {
+		if v, ok := all[id]; ok {
+			out[id] = v
+		}
+	}
+	return out
+}
 
 type fakeSettlementCreator struct {
 	req settlement.CreateSettlementRequest
@@ -405,5 +444,44 @@ func TestCheckOutUsesSettlementCreatorFromTxRunner(t *testing.T) {
 	}
 	if resp.Order.SettlementID == nil || *resp.Order.SettlementID != 500 {
 		t.Fatalf("settlement id = %v", resp.Order.SettlementID)
+	}
+}
+
+func TestListOrdersAddsNames(t *testing.T) {
+	repo := newMockRepo()
+	repo.rooms[5] = &BoardingRoom{ID: 5, StoreID: 1, Code: "S05", Status: RoomStatusFree}
+	room := int64(5)
+	repo.orders[1] = &BoardingOrder{ID: 1, StoreID: 1, CustomerID: 1, PetID: 1, RoomID: &room, Status: StatusCheckedIn}
+	repo.orders[2] = &BoardingOrder{ID: 2, StoreID: 1, CustomerID: 9, PetID: 9, Status: StatusCheckedIn}
+	svc := NewService(repo)
+
+	list, _, err := svc.ListOrders(1, "", 1, 20)
+	if err != nil {
+		t.Fatalf("ListOrders error = %v", err)
+	}
+	byID := map[int64]BoardingOrderView{}
+	for _, v := range list {
+		byID[v.ID] = v
+	}
+	if v := byID[1]; v.CustomerName != "王梓萱" || v.PetName != "布丁" || v.RoomCode != "S05" {
+		t.Fatalf("order 1 view = %+v", v)
+	}
+	// Unknown ids leave the names empty rather than failing.
+	if v := byID[2]; v.CustomerName != "" || v.PetName != "" || v.RoomCode != "" {
+		t.Fatalf("order 2 view = %+v", v)
+	}
+}
+
+func TestListRoomsOnlyOwnStore(t *testing.T) {
+	repo := newMockRepo()
+	repo.rooms[1] = &BoardingRoom{ID: 1, StoreID: 1, Code: "S01", Status: RoomStatusFree}
+	repo.rooms[2] = &BoardingRoom{ID: 2, StoreID: 2, Code: "X01", Status: RoomStatusFree}
+	rooms, err := NewService(repo).ListRooms(1)
+	if err != nil || len(rooms) != 1 || rooms[0].Code != "S01" {
+		t.Fatalf("ListRooms = %+v, %v", rooms, err)
+	}
+	empty, err := NewService(newMockRepo()).ListRooms(1)
+	if err != nil || empty == nil || len(empty) != 0 {
+		t.Fatalf("ListRooms with no rooms = %#v, %v; want an empty list", empty, err)
 	}
 }

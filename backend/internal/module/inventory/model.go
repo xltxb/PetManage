@@ -48,3 +48,15 @@ const (
 	TxAdjust     = "adjust"
 	TxTransfer   = "transfer"
 )
+
+// ProductStock is a product with its stock in one store, for picking a product.
+type ProductStock struct {
+	ProductID   int64  `json:"product_id"`
+	Name        string `json:"name"`
+	SKU         string `json:"sku"`
+	Unit        string `json:"unit"`
+	Spec        string `json:"spec"`
+	Price       int64  `json:"price"`
+	Quantity    int    `json:"quantity"`
+	SafetyStock int    `json:"safety_stock"`
+}

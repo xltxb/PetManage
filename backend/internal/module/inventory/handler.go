@@ -93,3 +93,17 @@ func (h *Handler) Alerts(c *gin.Context) {
 	if alerts == nil { alerts = []InventoryAlert{} }
 	response.Success(c, alerts)
 }
+
+// Products handles GET /api/v1/inventory/products.
+func (h *Handler) Products(c *gin.Context) {
+	storeID, _ := c.Get("current_store_id")
+	list, err := h.svc.repo.ListStock(storeID.(int64))
+	if err != nil {
+		response.Error(c, apperr.Internal(err))
+		return
+	}
+	if list == nil {
+		list = []ProductStock{}
+	}
+	response.Success(c, list)
+}
