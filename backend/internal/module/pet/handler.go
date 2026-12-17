@@ -79,7 +79,7 @@ func (h *Handler) AddWeightRecord(c *gin.Context) {
 		response.Error(c, apperr.BadRequest("参数校验失败"))
 		return
 	}
-	if err := h.svc.AddWeightRecord(petID, req.WeightG); err != nil {
+	if err := h.svc.AddWeightRecord(petID, req.WeightG, req.RecordedAt); err != nil {
 		response.Error(c, err.(*apperr.AppError))
 		return
 	}
