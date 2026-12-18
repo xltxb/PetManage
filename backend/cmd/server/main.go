@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
@@ -12,6 +13,7 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 
 	"pawprint/backend/internal/config"
+	"pawprint/backend/internal/jobs"
 	"pawprint/backend/internal/pkg/dbscope"
 	"pawprint/backend/internal/router"
 )
@@ -50,12 +52,21 @@ func main() {
 	// Setup router
 	r := router.Setup(db, cfg)
 
+	// Reminder jobs (到店提醒、疫苗到期). With several servers, an advisory
+	// lock lets one run them at a time; SCHEDULER_ENABLED=false turns them off.
+	ctx, stopJobs := context.WithCancel(context.Background())
+	defer stopJobs()
+	if cfg.SchedulerEnabled {
+		jobs.New(db, cfg).Start(ctx)
+	}
+
 	// Graceful shutdown
 	go func() {
 		quit := make(chan os.Signal, 1)
 		signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 		<-quit
 		log.Println("shutting down server...")
+		stopJobs()
 		sqlDB.Close()
 		os.Exit(0)
 	}()

@@ -630,6 +630,11 @@ unpaid(待结算) ──pay──▶ paid(已结算) ──refund──▶ refun
 | `appointment_confirmed` | 预约创建成功 | inapp + wechat_mp |
 | `visit_reminder` | 预约前 N 小时（默认24，定时任务扫描） | sms + wechat_mp |
 | `vaccine_due` | `pet_health_records.next_due_at` 前 N 天（默认7，每日任务） | sms + wechat_mp |
+
+**定时扫描（`internal/jobs`）**：服务启动约 30 秒后跑一次，之后每 10 分钟一次；`SCHEDULER_ENABLED=false` 关闭。多台服务器共用数据库时用 PostgreSQL advisory lock（7241001），同一时刻只有一台在扫。扫描在 RLS 豁免连接上跨商户读取，每条提醒在该行自己的商户下写日志。
+- `visit_reminder`：状态为 pending、开始时间在 (现在, 现在 + N 小时] 的预约，N 取门店设置 `appointment.visit_reminder_hours`（门店 → 商户 → 默认 24）。payload：appointment_id、petName、storeName、serviceName、time（门店时区，如"3月5日 周三 10:00"）。
+- `vaccine_due`：类型为 vaccine、`next_due_at` 在 [今天, 今天 + N 天) 的健康记录（今天按门店时区），N 取 `pet.vaccine_remind_days`（默认 7）；门店取会员的注册门店，没有则取商户第一家门店。payload：health_record_id、pet_id、petName、vaccineName（记录标题）、dueDate。
+- 每个预约、每条疫苗记录只提醒一次：已有该 id 的日志就跳过。宠物已删除或停用、会员已注销、商户已停用的不提醒。每次最多处理 500 条，剩下的下一轮继续。
 | `boarding_checkout` | 寄养计划退房当日 | inapp + wechat_mp |
 | `stock_low` | 库存≤安全库存 | inapp（仅店员） |
 
@@ -680,7 +685,6 @@ type PaymentGateway interface {
   - 小程序只展示顾客自己的数据，不返回店内备注；手机号打码，只在小程序注册的顾客不显示占位手机号。
   - 绑定手机号（`POST /wx/me/phone`，会员页"微信手机号一键绑定"）：用 getPhoneNumber 的 code 向微信换手机号（stable_token + getuserphonenumber，商户自己的 AppID/AppSecret）。本商户有同号的到店会员时，小程序账户并入该会员：宠物、预约、寄养、结算、储值/积分记录、通知记录全部归入会员，储值、积分、累计消费相加，等级取较高者，会员绑定到该微信，原账户软删除（释放 openid 和手机号）；储值和积分明细各写一条"合并小程序账户"标记行（amount 0，余额为合并后余额）。同号会员已绑定其他微信时拒绝（422，到店处理）。合并后旧令牌返回 401，小程序自动重新登录即为该会员。
   - 消息页（底部 tab"消息"，未读数显示在 tab 角标上）：列出 `notification_logs` 中本人的 appointment_confirmed、visit_reminder、vaccine_due，同一事件多渠道只列一次；按商户模板渲染，预约类按预约当前的门店、宠物、服务、时间补全；打开即全部标为已读（`notification_logs.read_at`，迁移 000008）。公众号模板消息的落地页为 `pages/messages/messages?id=<日志 id>`。
-  - 已知限制：visit_reminder、vaccine_due 的定时扫描目前没有调度运行（`ScanVaccineDue` 无调用方，到店提醒未实现），所以消息页现在只会出现预约成功通知。
   - 小程序注册顾客的占位手机号为 `wx` + openid 的 SHA-256 前 18 位，避免截断重复。
 - 登录与绑定见 §7.1。所有接口走 `/wx/*`，请求头带 `X-Wx-AppId`（`wx.getAccountInfoSync().miniProgram.appId`）确定商户，`APP_ENV=prod` 时必填；鉴权用顾客维度 JWT（claims: `customer_id`、`tid`）。每个商户使用自己的小程序。
 - 不含支付与商城。

@@ -36,13 +36,29 @@ type NotificationLog struct {
 
 func (NotificationLog) TableName() string { return "notification_logs" }
 
+// VaccineDuePet is a vaccine record coming due that has not been reminded.
 type VaccineDuePet struct {
 	TenantID   int64
-	StoreID    int64
+	StoreID    int64 // the customer's registration store, else the tenant's first
 	CustomerID int64
 	PetID      int64
 	PetName    string
+	RecordID   int64
+	Vaccine    string // the record's title
 	DueAt      time.Time
+}
+
+// VisitDue is a pending appointment starting within the store's reminder
+// window that has not been reminded.
+type VisitDue struct {
+	TenantID       int64
+	StoreID        int64
+	CustomerID     int64
+	AppointmentID  int64
+	ScheduledStart time.Time
+	PetName        string
+	StoreName      string
+	ServiceName    string
 }
 
 // Statuses
