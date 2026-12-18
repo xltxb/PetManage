@@ -618,7 +618,7 @@ unpaid(待结算) ──pay──▶ paid(已结算) ──refund──▶ refun
 `/settlements /settlements/{id}/pay /refund /payments`
 `/dashboard/summary /analytics/*`
 `/notifications /notification-templates /print-jobs /settings /integrations /audit-logs`
-小程序前缀 `/wx/*`：`/wx/stores /wx/service-offerings /wx/available-slots /wx/pets /wx/appointments(我的、新建) /wx/appointments/{id}/cancel /wx/me /wx/wallet-transactions /wx/points-transactions /wx/orders`。
+小程序前缀 `/wx/*`：`/wx/stores /wx/service-offerings /wx/available-slots /wx/pets /wx/appointments(我的、新建) /wx/appointments/{id}/cancel /wx/me /wx/me/phone /wx/wallet-transactions /wx/points-transactions /wx/orders`。
 
 ---
 
@@ -678,7 +678,8 @@ type PaymentGateway interface {
   - 下单时后端再校验一次同样的规则：时间已过、不在营业时间返回 400，约满返回 422，防止并发抢同一时段时超订。
   - 已实现页面（`miniprogram/`）：门店选择 → 服务列表 → 预约（选宠物或现场添加、选日期和时间）→ 我的预约（取消）；我的会员（等级、折扣、升级进度、储值、积分、累计消费）→ 储值明细、积分明细、消费记录（结算单及明细，退款红冲单不单独列出）。消息页待做。
   - 小程序只展示顾客自己的数据，不返回店内备注；手机号打码，只在小程序注册的顾客不显示占位手机号。
-  - 已知限制：小程序登录按 openid 建档，和到店登记的会员（按手机号）还是两条记录；绑定手机号合并会员待做。
+  - 绑定手机号（`POST /wx/me/phone`，会员页"微信手机号一键绑定"）：用 getPhoneNumber 的 code 向微信换手机号（stable_token + getuserphonenumber，商户自己的 AppID/AppSecret）。本商户有同号的到店会员时，小程序账户并入该会员：宠物、预约、寄养、结算、储值/积分记录、通知记录全部归入会员，储值、积分、累计消费相加，等级取较高者，会员绑定到该微信，原账户软删除（释放 openid 和手机号）；储值和积分明细各写一条"合并小程序账户"标记行（amount 0，余额为合并后余额）。同号会员已绑定其他微信时拒绝（422，到店处理）。合并后旧令牌返回 401，小程序自动重新登录即为该会员。
+  - 小程序注册顾客的占位手机号为 `wx` + openid 的 SHA-256 前 18 位，避免截断重复。
 - 登录与绑定见 §7.1。所有接口走 `/wx/*`，请求头带 `X-Wx-AppId`（`wx.getAccountInfoSync().miniProgram.appId`）确定商户，`APP_ENV=prod` 时必填；鉴权用顾客维度 JWT（claims: `customer_id`、`tid`）。每个商户使用自己的小程序。
 - 不含支付与商城。
 

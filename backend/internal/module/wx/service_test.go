@@ -26,15 +26,57 @@ type fakeRepo struct {
 	tiers        []member.MembershipTier
 	ledgerCall   []interface{}
 	ordersCall   []interface{}
+	retired      map[int64]bool
+	merged       [][2]int64
+	phoneTaken   bool
+	strict       bool
 }
 
 func (f *fakeRepo) FindCustomer(tenantID, customerID int64) (*member.Customer, error) {
 	for _, c := range f.customers {
-		if c.TenantID == tenantID && c.ID == customerID {
+		if c.TenantID == tenantID && c.ID == customerID && !f.retired[c.ID] {
+			return c, nil
+		}
+	}
+	// Unless strict, a customer the test did not set up exists (tokens in
+	// most tests name such customers).
+	if !f.strict && !f.retired[customerID] {
+		return &member.Customer{ID: customerID, TenantID: tenantID}, nil
+	}
+	return nil, gorm.ErrRecordNotFound
+}
+
+func (f *fakeRepo) FindCustomerByPhone(tenantID int64, phone string) (*member.Customer, error) {
+	for _, c := range f.customers {
+		if c.TenantID == tenantID && c.Phone == phone && !f.retired[c.ID] {
 			return c, nil
 		}
 	}
 	return nil, gorm.ErrRecordNotFound
+}
+
+func (f *fakeRepo) SetPhone(tenantID, customerID int64, phone string) error {
+	if f.phoneTaken {
+		return ErrPhoneTaken
+	}
+	c, err := f.FindCustomer(tenantID, customerID)
+	if err != nil {
+		return err
+	}
+	c.Phone = phone
+	return nil
+}
+
+func (f *fakeRepo) MergeCustomer(tenantID, fromID, intoID int64) error {
+	f.merged = append(f.merged, [2]int64{fromID, intoID})
+	from, _ := f.FindCustomer(tenantID, fromID)
+	into, _ := f.FindCustomer(tenantID, intoID)
+	into.WechatOpenID = from.WechatOpenID
+	if f.retired == nil {
+		f.retired = map[int64]bool{}
+	}
+	f.retired[fromID] = true
+	return nil
 }
 
 func (f *fakeRepo) ListTiers(tenantID int64) ([]member.MembershipTier, error) {

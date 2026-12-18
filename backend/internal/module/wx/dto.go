@@ -120,3 +120,19 @@ type Order struct {
 	Methods        string      `json:"methods"` // successful payment methods, comma separated
 	Items          []OrderItem `json:"items" gorm:"-"`
 }
+
+// BindPhoneRequest carries the code of a getPhoneNumber button.
+type BindPhoneRequest struct {
+	StoreID int64  `json:"store_id" binding:"required"`
+	Code    string `json:"code" binding:"required"`
+}
+
+// BindPhoneResponse is the customer after binding. When the phone belonged
+// to a member registered in store, the mini-program account was merged
+// into that member: CustomerID and Token are then the member's.
+type BindPhoneResponse struct {
+	CustomerID int64  `json:"customer_id"`
+	Token      string `json:"token"`
+	Merged     bool   `json:"merged"`
+	Phone      string `json:"phone"` // masked
+}

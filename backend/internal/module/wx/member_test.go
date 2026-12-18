@@ -31,6 +31,7 @@ func TestMeShowsTierProgress(t *testing.T) {
 	c := &member.Customer{ID: 1, TenantID: 1, Name: "王女士", Phone: "13812345678", TierID: 11,
 		WalletBalance: 50000, PointsBalance: 320, TotalSpend: 180000}
 	repo.customers = []*member.Customer{c}
+	repo.strict = true
 	svc := NewService(repo, nil, WithIntegrations(fakeIntegrations{}))
 
 	if _, err := svc.Me("wxB", me); errCode(err) != errcode.Unauthenticated {

@@ -1,6 +1,8 @@
 package wx
 
 import (
+	"errors"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -42,6 +44,15 @@ type Repository interface {
 	// ListOrders pages a customer's paid and refunded settlements, newest
 	// first, with their items.
 	ListOrders(tenantID, customerID int64, limit, offset int) ([]Order, error)
+
+	FindCustomerByPhone(tenantID int64, phone string) (*member.Customer, error)
+	// SetPhone gives the customer a verified phone. ErrPhoneTaken when
+	// another customer took it meanwhile.
+	SetPhone(tenantID, customerID int64, phone string) error
+	// MergeCustomer moves everything of customer from (a mini-program
+	// account) to customer into (a member registered in store), adds up
+	// their balances, binds into to from's openid and retires from.
+	MergeCustomer(tenantID, fromID, intoID int64) error
 }
 
 type repo struct {
@@ -189,7 +200,7 @@ func (r *repo) ListLedger(tenantID, customerID int64, kind string, limit, offset
 		table = "points_transactions"
 	}
 	var list []LedgerEntry
-	err := r.db.Raw(`SELECT t.id, t.type, t.amount, t.balance_after, COALESCE(s.name, '') AS store_name, t.created_at
+	err := r.db.Raw(`SELECT t.id, CASE WHEN t.ref_type = 'customer_merge' THEN 'merge' ELSE t.type END AS type, t.amount, t.balance_after, COALESCE(s.name, '') AS store_name, t.created_at
 		FROM `+table+` t LEFT JOIN stores s ON s.id = t.store_id AND s.tenant_id = t.tenant_id
 		WHERE t.tenant_id = ? AND t.customer_id = ?
 		ORDER BY t.created_at DESC, t.id DESC LIMIT ? OFFSET ?`,
@@ -232,4 +243,133 @@ func (r *repo) ListOrders(tenantID, customerID int64, limit, offset int) ([]Orde
 		}
 	}
 	return orders, nil
+}
+
+// ErrPhoneTaken: another customer of the tenant has the phone.
+var ErrPhoneTaken = errors.New("phone taken")
+
+// ErrAlreadyBound: the member to merge into is bound to another WeChat user.
+var ErrAlreadyBound = errors.New("member bound to another openid")
+
+func (r *repo) FindCustomerByPhone(tenantID int64, phone string) (*member.Customer, error) {
+	var c member.Customer
+	err := r.db.Where("tenant_id = ? AND phone = ? AND deleted_at IS NULL", tenantID, phone).First(&c).Error
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+func (r *repo) SetPhone(tenantID, customerID int64, phone string) error {
+	err := r.db.Exec(`UPDATE customers SET phone = ?, updated_at = now() WHERE tenant_id = ? AND id = ?`,
+		phone, tenantID, customerID).Error
+	if isUniqueViolation(err) {
+		return ErrPhoneTaken
+	}
+	return err
+}
+
+// customerTables are the tables that belong to a customer.
+var customerTables = []string{
+	"pets", "appointments", "boarding_orders", "settlements",
+	"wallet_transactions", "points_transactions", "notification_logs",
+}
+
+func (r *repo) MergeCustomer(tenantID, fromID, intoID int64) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		// Lock both in id order, as every other customer update would.
+		var rows []member.Customer
+		if err := tx.Raw(`SELECT * FROM customers WHERE tenant_id = ? AND id IN (?, ?) AND deleted_at IS NULL
+			ORDER BY id FOR UPDATE`, tenantID, fromID, intoID).Scan(&rows).Error; err != nil {
+			return err
+		}
+		var from, into *member.Customer
+		for i := range rows {
+			switch rows[i].ID {
+			case fromID:
+				from = &rows[i]
+			case intoID:
+				into = &rows[i]
+			}
+		}
+		if from == nil || into == nil {
+			return gorm.ErrRecordNotFound
+		}
+		if into.WechatOpenID != "" && into.WechatOpenID != from.WechatOpenID {
+			return ErrAlreadyBound
+		}
+
+		for _, t := range customerTables {
+			if err := tx.Exec(`UPDATE `+t+` SET customer_id = ? WHERE tenant_id = ? AND customer_id = ?`,
+				intoID, tenantID, fromID).Error; err != nil {
+				return fmt.Errorf("move %s: %w", t, err)
+			}
+		}
+		// Retire the mini-program account first: it holds the openid.
+		if err := tx.Exec(`UPDATE customers SET wechat_openid = NULL, phone = ?, wallet_balance = 0,
+				points_balance = 0, total_spend = 0, deleted_at = now(), updated_at = now(),
+				note = TRIM(COALESCE(note, '') || ?)
+			WHERE tenant_id = ? AND id = ?`,
+			fmt.Sprintf("merged%d", fromID), fmt.Sprintf(" 已并入会员 #%d", intoID), tenantID, fromID).Error; err != nil {
+			return err
+		}
+
+		wallet := into.WalletBalance + from.WalletBalance
+		points := into.PointsBalance + from.PointsBalance
+		spend := into.TotalSpend + from.TotalSpend
+		// The best tier of the two, or the one the summed spend reaches.
+		var tierID int64
+		if err := tx.Raw(`SELECT id FROM membership_tiers WHERE tenant_id = ?
+				AND (id IN (?, ?) OR min_total_spend <= ?)
+			ORDER BY min_total_spend DESC, sort DESC, id DESC LIMIT 1`,
+			tenantID, into.TierID, from.TierID, spend).Scan(&tierID).Error; err != nil {
+			return err
+		}
+		if tierID == 0 {
+			tierID = into.TierID
+		}
+		if err := tx.Exec(`UPDATE customers SET wechat_openid = ?, wallet_balance = ?, points_balance = ?,
+				total_spend = ?, tier_id = ?, last_visit_at = GREATEST(last_visit_at, ?), updated_at = now()
+			WHERE tenant_id = ? AND id = ?`,
+			from.WechatOpenID, wallet, points, spend, tierID, from.LastVisitAt, tenantID, intoID).Error; err != nil {
+			return err
+		}
+
+		// A history line so the latest balance in each ledger is the merged one.
+		store := into.RegisterStoreID
+		if store == nil {
+			store = from.RegisterStoreID
+		}
+		if store != nil {
+			if from.WalletBalance != 0 {
+				if err := tx.Exec(`INSERT INTO wallet_transactions (tenant_id, customer_id, store_id, type, amount,
+						balance_after, ref_type, ref_id, remark)
+					VALUES (?, ?, ?, 'adjust', 0, ?, 'customer_merge', ?, '合并小程序账户')`,
+					tenantID, intoID, *store, wallet, fromID).Error; err != nil {
+					return err
+				}
+			}
+			if from.PointsBalance != 0 {
+				if err := tx.Exec(`INSERT INTO points_transactions (tenant_id, customer_id, store_id, type, amount,
+						balance_after, ref_type, ref_id, remark)
+					VALUES (?, ?, ?, 'adjust', 0, ?, 'customer_merge', ?, '合并小程序账户')`,
+					tenantID, intoID, *store, points, fromID).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// isUniqueViolation reports a PostgreSQL unique_violation (23505).
+func isUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	var coded interface{ SQLState() string }
+	if errors.As(err, &coded) {
+		return coded.SQLState() == "23505"
+	}
+	return errors.Is(err, gorm.ErrDuplicatedKey)
 }

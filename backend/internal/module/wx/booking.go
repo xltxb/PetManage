@@ -60,7 +60,11 @@ func (s *Service) appTenant(appID string) (int64, error) {
 // tenant, for requests that name no store.
 func (s *Service) customerTenant(appID string, who CustomerIdentity) (int64, error) {
 	if appID == "" && s.devLogin {
-		return s.bind(who.TenantID)
+		tenantID, err := s.bind(who.TenantID)
+		if err != nil {
+			return 0, err
+		}
+		return tenantID, s.liveCustomer(tenantID, who)
 	}
 	tenantID, err := s.appTenant(appID)
 	if err != nil {
@@ -69,7 +73,7 @@ func (s *Service) customerTenant(appID string, who CustomerIdentity) (int64, err
 	if tenantID != who.TenantID {
 		return 0, apperr.Unauthorized("无效的小程序登录态")
 	}
-	return tenantID, nil
+	return tenantID, s.liveCustomer(tenantID, who)
 }
 
 // ListStores lists the merchant's open stores.
