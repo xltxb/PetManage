@@ -1,0 +1,26 @@
+<view class="wrap">
+  <view wx:if="{{loading}}" class="empty">加载中…</view>
+  <view wx:elif="{{noStore}}" class="empty">
+    <view>还没有选择门店</view>
+    <view class="btn-ghost" style="margin-top: 24rpx" bindtap="goBook">去预约</view>
+  </view>
+  <view wx:elif="{{error}}" class="empty">
+    <view>{{error}}</view>
+    <view class="btn-ghost" style="margin-top: 24rpx" bindtap="load">重试</view>
+  </view>
+  <view wx:elif="{{!list.length}}" class="empty">
+    <view>近期没有预约</view>
+    <view class="btn-ghost" style="margin-top: 24rpx" bindtap="goBook">去预约</view>
+  </view>
+  <view wx:for="{{list}}" wx:key="id" class="card">
+    <view class="row">
+      <view class="title">{{item.service_name || '服务'}}</view>
+      <view class="badge {{item.cancellable ? '' : 'badge-muted'}}">{{item.statusText}}</view>
+    </view>
+    <view class="sub">{{item.when}}</view>
+    <view class="sub">{{item.pet_name}} · {{item.store_name}}</view>
+    <view wx:if="{{item.cancellable}}" style="margin-top: 20rpx; text-align: right">
+      <view class="btn-ghost" data-id="{{item.id}}" bindtap="cancel">取消预约</view>
+    </view>
+  </view>
+</view>

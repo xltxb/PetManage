@@ -1,0 +1,26 @@
+{
+  "pages": [
+    "pages/stores/stores",
+    "pages/services/services",
+    "pages/book/book",
+    "pages/my/my"
+  ],
+  "window": {
+    "navigationBarBackgroundColor": "#FFFDF8",
+    "navigationBarTextStyle": "black",
+    "navigationBarTitleText": "爪迹宠物",
+    "backgroundColor": "#F7F2EA"
+  },
+  "tabBar": {
+    "color": "#6E6458",
+    "selectedColor": "#E26B41",
+    "backgroundColor": "#FFFDF8",
+    "borderStyle": "white",
+    "list": [
+      { "pagePath": "pages/stores/stores", "text": "预约" },
+      { "pagePath": "pages/my/my", "text": "我的预约" }
+    ]
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}

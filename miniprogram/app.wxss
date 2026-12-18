@@ -1,0 +1,50 @@
+/* 爪迹 · 奶油底 + 珊瑚主色，和后台同一套配色 */
+page {
+  background: #F7F2EA;
+  color: #231E18;
+  font-size: 28rpx;
+  font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif;
+}
+.wrap { padding: 24rpx 28rpx 48rpx; }
+.card {
+  background: #FFFDF8;
+  border: 1rpx solid #E9E0D1;
+  border-radius: 20rpx;
+  padding: 28rpx;
+  margin-bottom: 20rpx;
+}
+.card-active { border-color: #E26B41; box-shadow: 0 0 0 2rpx #E26B41 inset; }
+.title { font-size: 32rpx; font-weight: 600; }
+.sub { color: #6E6458; font-size: 24rpx; margin-top: 8rpx; }
+.faint { color: #A2988B; }
+.row { display: flex; align-items: center; justify-content: space-between; }
+.section { font-size: 26rpx; color: #6E6458; margin: 32rpx 0 16rpx; font-weight: 600; }
+.price { color: #C9542C; font-weight: 600; font-variant-numeric: tabular-nums; }
+.btn {
+  background: #E26B41; color: #fff; border-radius: 999rpx;
+  font-size: 30rpx; font-weight: 600; line-height: 88rpx; text-align: center;
+}
+.btn[disabled] { background: #DDD2C0 !important; color: #fff !important; }
+.btn-ghost {
+  display: inline-block; padding: 0 28rpx; line-height: 56rpx; border-radius: 999rpx;
+  border: 1rpx solid #DDD2C0; color: #6E6458; font-size: 24rpx; background: #FFFDF8;
+}
+.chip {
+  display: inline-block; padding: 0 26rpx; line-height: 60rpx; border-radius: 999rpx;
+  border: 1rpx solid #E9E0D1; background: #FFFDF8; margin: 0 16rpx 16rpx 0; font-size: 26rpx;
+}
+.chip-on { background: #FBEAE2; border-color: #E26B41; color: #C9542C; font-weight: 600; }
+.chip-off { color: #A2988B; background: #F2ECE2; text-decoration: line-through; }
+.badge { font-size: 22rpx; padding: 4rpx 14rpx; border-radius: 8rpx; background: #FBEAE2; color: #C9542C; }
+.badge-muted { background: #F2ECE2; color: #6E6458; }
+.empty { text-align: center; color: #A2988B; padding: 96rpx 0; }
+.error { color: #C9542C; font-size: 24rpx; margin-top: 12rpx; }
+.input {
+  background: #fff; border: 1rpx solid #E9E0D1; border-radius: 12rpx;
+  padding: 0 20rpx; height: 76rpx; margin-top: 16rpx;
+}
+.footer {
+  position: fixed; left: 0; right: 0; bottom: 0;
+  padding: 20rpx 28rpx calc(20rpx + env(safe-area-inset-bottom));
+  background: #FFFDF8; border-top: 1rpx solid #E9E0D1;
+}

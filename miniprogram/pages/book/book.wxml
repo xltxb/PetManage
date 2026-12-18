@@ -1,0 +1,68 @@
+<view class="wrap" style="padding-bottom: 200rpx">
+  <view class="card row">
+    <view>
+      <view class="title">{{offering.name}}</view>
+      <view class="sub">{{store.name}} · 约 {{offering.duration}} 分钟</view>
+    </view>
+    <view class="price">{{offering.priceText}}</view>
+  </view>
+
+  <view class="section row">
+    <text>为谁预约</text>
+    <view wx:if="{{pets.length}}" class="btn-ghost" bindtap="toggleAdd">{{adding ? '收起' : '+ 添加宠物'}}</view>
+  </view>
+  <view wx:if="{{petsLoading}}" class="faint">加载中…</view>
+  <view wx:elif="{{petsError}}" class="error" bindtap="loadPets">{{petsError}}（点此重试）</view>
+  <view wx:else>
+    <view
+      wx:for="{{pets}}" wx:key="id"
+      class="chip {{item.id === petId ? 'chip-on' : ''}}"
+      data-id="{{item.id}}" bindtap="pickPet"
+    >{{item.name}} · {{item.speciesText}}</view>
+  </view>
+
+  <view wx:if="{{adding}}" class="card">
+    <view class="title">{{pets.length ? '添加宠物' : '先添加你的宠物'}}</view>
+    <input class="input" placeholder="宠物名字" maxlength="32" value="{{newPet.name}}" bindinput="onPetName" />
+    <view style="margin-top: 20rpx">
+      <view
+        wx:for="{{species}}" wx:key="value"
+        class="chip {{item.value === newPet.species ? 'chip-on' : ''}}"
+        data-value="{{item.value}}" bindtap="pickSpecies"
+      >{{item.label}}</view>
+    </view>
+    <input class="input" placeholder="品种（选填）" maxlength="32" value="{{newPet.breed}}" bindinput="onPetBreed" />
+    <view wx:if="{{newPetError}}" class="error">{{newPetError}}</view>
+    <view class="btn-ghost" style="margin-top: 20rpx" bindtap="addPet">保存宠物</view>
+  </view>
+
+  <view class="section">选择日期</view>
+  <scroll-view scroll-x enable-flex class="days">
+    <view
+      wx:for="{{days}}" wx:key="date"
+      class="day {{item.date === date ? 'day-on' : ''}}"
+      data-date="{{item.date}}" bindtap="pickDay"
+    >
+      <view class="day-title">{{item.title}}</view>
+      <view class="day-sub">{{item.sub}}</view>
+    </view>
+  </scroll-view>
+
+  <view class="section">选择时间</view>
+  <view wx:if="{{slotsLoading}}" class="faint">加载中…</view>
+  <view wx:elif="{{slotsError}}" class="error" bindtap="loadSlots">{{slotsError}}（点此重试）</view>
+  <view wx:elif="{{!slots.length}}" class="faint">当天门店不营业</view>
+  <view wx:else>
+    <view
+      wx:for="{{slots}}" wx:key="start"
+      class="chip {{item.start === start ? 'chip-on' : ''}} {{item.available ? '' : 'chip-off'}}"
+      data-start="{{item.start}}" data-available="{{item.available}}" bindtap="pickSlot"
+    >{{item.label}}</view>
+  </view>
+</view>
+
+<view class="footer">
+  <button class="btn" disabled="{{submitting || !petId || !start}}" bindtap="submit">
+    {{submitting ? '提交中…' : '确认预约'}}
+  </button>
+</view>
