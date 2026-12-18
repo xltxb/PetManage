@@ -38,9 +38,11 @@ type isolationCase struct {
 	kind string
 	// oneStoreOnly: the route refuses the "all stores" scope by design.
 	oneStoreOnly bool
-	// ownTable: the route lists the caller's own stores or staff, whose IDs
-	// may equal victim IDs of other tables; instead every listed ID must be a
-	// row of this table outside the victim's tenant.
+	// ownTable: the route returns the caller's own stores or staff (a list,
+	// or the one it created). Their IDs come from other sequences and may
+	// equal victim IDs of other tables by chance, so they are not compared
+	// with those; instead every returned ID must be a row of this table
+	// outside the victim's tenant.
 	ownTable string
 }
 
@@ -86,7 +88,7 @@ var isolationCases = map[string]isolationCase{
 	"GET /api/v1/integrations":                   {path: "/api/v1/integrations", kind: "read"},
 	"PUT /api/v1/integrations/:kind":             {path: "/api/v1/integrations/wechat_mini", kind: "own", body: map[string]interface{}{"app_id": "{ownAppID}", "secret": "attacker-secret"}},
 	"GET /api/v1/stores":                         {path: "/api/v1/stores", kind: "read", ownTable: "stores"},
-	"POST /api/v1/stores":                        {path: "/api/v1/stores", kind: "own", body: map[string]interface{}{"code": "B2", "name": "乙方新店"}},
+	"POST /api/v1/stores":                        {path: "/api/v1/stores", kind: "own", ownTable: "stores", body: map[string]interface{}{"code": "B2", "name": "乙方新店"}},
 	"PUT /api/v1/stores/:id":                     {path: "/api/v1/stores/{store}", kind: "deny", body: map[string]interface{}{"name": "被改名", "status": 2}},
 	"GET /api/v1/roles":                          {path: "/api/v1/roles", kind: "read"},
 	"GET /api/v1/staff":                          {path: "/api/v1/staff", kind: "read", ownTable: "users"},
@@ -394,12 +396,21 @@ func TestIntegrationTenantIsolation(t *testing.T) {
 						t.Errorf("%s [store %s]: leaks victim marker text: %s", key, scope, raw)
 					}
 					items, _ := resp["data"].([]interface{})
+					if one, isObject := resp["data"].(map[string]interface{}); isObject {
+						items = []interface{}{one}
+					}
 					for _, item := range items {
 						id := int64(item.(map[string]interface{})["id"].(float64))
 						if tenant := e.scalar(t, fmt.Sprintf(`SELECT tenant_id FROM %s WHERE id = ?`, c.ownTable), id); tenant == 1 {
 							t.Errorf("%s [store %s]: lists the victim's %s %d", key, scope, c.ownTable, id)
 						}
 					}
+				}
+			} else if c.kind == "own" {
+				// A write to the caller's own tenant: what it returns is the
+				// caller's own; the victim snapshot below checks the victim.
+				if ok && strings.Contains(string(raw), victimMarker) {
+					t.Errorf("%s [store %s]: leaks victim marker text: %s", key, scope, raw)
 				}
 			} else if why := leaks(string(raw), v); why != "" && ok {
 				t.Errorf("%s [store %s]: leaks %s: %s", key, scope, why, raw)
