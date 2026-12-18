@@ -24,7 +24,7 @@ export function passwordError(password: string, label = '密码') {
 }
 
 const roleLabels: Record<string, string> = {
-  super_admin: '商户管理员', store_manager: '店长', front_desk: '前台', staff: '店员', finance: '财务',
+  super_admin: '商户管理员', store_manager: '店长', front_desk: '前台', staff: '服务人员', finance: '财务',
 }
 
 /** A role code as staff read it, e.g. super_admin → 商户管理员. */

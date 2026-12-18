@@ -41,6 +41,7 @@ export const router = createBrowserRouter([
       { path: 'members', lazy: page(() => import('./views/member/MemberList')) },
       { path: 'inventory', lazy: page(() => import('./views/inventory/InventoryList')) },
       { path: 'settlements', lazy: page(() => import('./views/settlement/SettlementList')) },
+      { path: 'staff', lazy: page(() => import('./views/staff/StaffView')) },
       { path: 'analytics', lazy: page(() => import('./views/analytics/AnalyticsView')) },
       { path: 'settings', lazy: page(() => import('./views/setting/SettingView')) },
     ],
