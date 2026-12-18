@@ -117,6 +117,7 @@ psql "$DB_DSN" -f backend/migrations/000003_auth_lockout_idempotency.up.sql
 psql "$DB_DSN" -f backend/migrations/000004_multi_tenant.up.sql
 psql "$DB_DSN" -f backend/migrations/000005_tenant_id_required.up.sql
 psql "$DB_DSN" -f backend/migrations/000006_row_level_security.up.sql
+psql "$DB_DSN" -f backend/migrations/000007_unique_mini_program_appid.up.sql
 ```
 
 迁移 000006 为业务表开启了数据库行级安全（RLS）：每个连接只能看到、写入自己商户的数据。**超级用户和带 BYPASSRLS 的角色不受 RLS 约束**，而 Docker 官方镜像里 `POSTGRES_USER` 建的账号正是超级用户。所以迁移用上面的账号执行，服务改用一个普通角色连接：
@@ -128,6 +129,14 @@ psql "$DB_DSN" -v app_password="'换成强密码'" -f backend/deploy/app_role.sq
 ```
 
 以后新的迁移加了表，再执行一次 `app_role.sql` 补授权（可重复执行）。服务启动时如果发现连接的是超级用户或带 BYPASSRLS 的角色，会打印警告：这时商户隔离只靠应用层过滤。
+
+平台后台（`/platform`，用于开通、停用商户和重置商户账号密码）使用单独的账号，用下面的命令创建或重置（密码至少 12 位，从 `PLATFORM_ADMIN_PASSWORD` 或标准输入读取）：
+
+```bash
+cd backend && DB_DSN="$DB_DSN" go run ./cmd/platform-admin -username ops
+```
+
+开通商户时会建好首个门店、商户管理员账号，以及默认的会员等级、服务分类、房型和门店设置。员工登录时填写商户编码；单商户部署可以留空，使用 `DEFAULT_TENANT_CODE` 指定的默认商户。
 
 种子数据中的演示账号密码统一为：
 

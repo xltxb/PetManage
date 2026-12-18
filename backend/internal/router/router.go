@@ -20,6 +20,7 @@ import (
 	"pawprint/backend/internal/module/member"
 	"pawprint/backend/internal/module/notification"
 	"pawprint/backend/internal/module/pet"
+	"pawprint/backend/internal/module/platform"
 	"pawprint/backend/internal/module/setting"
 	"pawprint/backend/internal/module/settlement"
 	"pawprint/backend/internal/module/wx"
@@ -56,6 +57,11 @@ func Setup(db *gorm.DB, cfg *config.Config) *gin.Engine {
 	authRequired := middleware.AuthRequired(authSvc)
 	tenantScope := middleware.TenantScope(authSvc)
 	auth.RegisterRoutes(v1, authHandler, loginLimit, authRequired, tenantScope)
+
+	// Platform console (/api/platform): operators onboard and manage tenants.
+	// Its tokens use their own key, so staff and platform tokens never mix.
+	platformSvc := platform.NewService(platform.NewRepository(db), cfg.JWT.AccessSecret+"|platform")
+	platform.RegisterRoutes(r.Group("/api/platform"), platform.NewHandler(platformSvc), loginLimit)
 
 	// Protected routes (require JWT + active tenant + store scope)
 	protected := v1.Group("")
