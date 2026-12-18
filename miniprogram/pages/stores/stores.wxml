@@ -1,0 +1,21 @@
+<view class="wrap">
+  <view class="section">请选择要去的门店</view>
+  <view wx:if="{{loading}}" class="empty">加载中…</view>
+  <view wx:elif="{{error}}" class="empty">
+    <view>{{error}}</view>
+    <view class="btn-ghost" style="margin-top: 24rpx" bindtap="load">重试</view>
+  </view>
+  <view wx:elif="{{!stores.length}}" class="empty">暂无营业中的门店</view>
+  <view
+    wx:for="{{stores}}" wx:key="id"
+    class="card {{item.id === pickedId ? 'card-active' : ''}}"
+    data-id="{{item.id}}" bindtap="choose"
+  >
+    <view class="row">
+      <view class="title">{{item.name}}</view>
+      <view wx:if="{{item.id === pickedId}}" class="badge">上次去过</view>
+    </view>
+    <view wx:if="{{item.address}}" class="sub">{{item.address}}</view>
+    <view wx:if="{{item.phone}}" class="sub">电话 {{item.phone}}</view>
+  </view>
+</view>

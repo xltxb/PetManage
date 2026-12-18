@@ -1,0 +1,11 @@
+{
+  "description": "爪迹宠物小程序。appid 换成商户自己的小程序 AppID。",
+  "appid": "touristappid",
+  "projectname": "pawprint-miniprogram",
+  "compileType": "miniprogram",
+  "libVersion": "3.4.0",
+  "packOptions": {
+    "ignore": [{ "type": "suffix", "value": ".test.js" }, { "type": "folder", "value": "test" }]
+  },
+  "setting": { "es6": true, "enhance": true, "minified": true, "urlCheck": true }
+}

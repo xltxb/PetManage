@@ -126,6 +126,7 @@ func Setup(db *gorm.DB, cfg *config.Config) *gin.Engine {
 			wx.WithIntegrations(integrationSvc),
 			wx.WithSessionExchanger(wx.NewHTTPExchanger(cfg.WechatAPIBase)),
 			wx.WithDevLogin(!cfg.IsProd()),
+			wx.WithDefaultTenant(cfg.DefaultTenantCode),
 			wx.WithTenantBinder(func(tenantID int64) error { return dbscope.SetTenant(conn, tenantID) }),
 		)
 	}), idem, loginLimit)

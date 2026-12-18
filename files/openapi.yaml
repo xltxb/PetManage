@@ -456,6 +456,70 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
 
+  /wx/stores:
+    get:
+      tags: [wx (顾客小程序)]
+      security: []
+      summary: 商户的营业门店（门店选择页）
+      description: 按 X-Wx-AppId 确定商户。非生产环境不带 AppID 时返回默认商户（DEFAULT_TENANT_CODE）的门店。
+      parameters: [{ $ref: '#/components/parameters/WxAppId' }]
+      responses:
+        '200':
+          description: '[{ id, name, address, phone }]'
+        '404': { $ref: '#/components/responses/Error' }
+
+  /wx/available-slots:
+    get:
+      tags: [wx (顾客小程序)]
+      security: []
+      summary: 某天某服务可预约的开始时间
+      description: |
+        按门店"营业时间"设置（默认 09:00–21:00）每 30 分钟一个开始时间，服务在打烊前做完才列出。
+        同一时段已有的有效预约（待到店/已到店/服务中）达到门店在用工位数（至少 1）即约满；已过去的时间不可约。
+        日期按门店时区（北京时间）解释。
+      parameters:
+        - $ref: '#/components/parameters/WxAppId'
+        - { in: query, name: store_id, required: true, schema: { type: integer } }
+        - { in: query, name: service_offering_id, required: true, schema: { type: integer } }
+        - { in: query, name: date, required: true, schema: { type: string, format: date }, description: YYYY-MM-DD }
+      responses:
+        '200':
+          description: '[{ start (RFC3339), label ("10:00"), available }]'
+        '400': { $ref: '#/components/responses/Error' }
+
+  /wx/pets:
+    get:
+      tags: [wx (顾客小程序)]
+      summary: 我的宠物
+      parameters:
+        - $ref: '#/components/parameters/WxAppId'
+        - { in: query, name: store_id, schema: { type: integer }, description: 非生产环境不带 AppID 时用于确定商户 }
+      responses:
+        '200':
+          description: '[{ id, name, species, breed }]'
+    post:
+      tags: [wx (顾客小程序)]
+      summary: 添加宠物（预约时可直接添加）
+      parameters:
+        - $ref: '#/components/parameters/WxAppId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [store_id, name, species]
+              properties:
+                store_id: { type: integer }
+                name: { type: string, maxLength: 32 }
+                species: { type: integer, enum: [1, 2, 9], description: 1 狗 2 猫 9 其他 }
+                breed: { type: string, maxLength: 32 }
+                gender: { type: integer, enum: [0, 1, 2], description: 0 未知 1 公 2 母 }
+      responses:
+        '201': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+
   /wx/service-offerings:
     get:
       tags: [wx (顾客小程序)]
@@ -471,6 +535,15 @@ paths:
         '200': { $ref: '#/components/responses/Ok' }
 
   /wx/appointments:
+    get:
+      tags: [wx (顾客小程序)]
+      summary: 我的预约（今天起，按时间排序）
+      parameters:
+        - $ref: '#/components/parameters/WxAppId'
+        - { in: query, name: store_id, schema: { type: integer }, description: 非生产环境不带 AppID 时用于确定商户 }
+      responses:
+        '200':
+          description: '[{ id, store_id, store_name, status, scheduled_start, scheduled_end, pet_name, service_name }]'
     post:
       tags: [wx (顾客小程序)]
       summary: 顾客自助预约
@@ -490,7 +563,25 @@ paths:
                 service_offering_id: { type: integer }
                 scheduled_start: { type: string, format: date-time }
       responses:
+        '201': { $ref: '#/components/responses/Ok' }
+        '400':
+          description: 时间已过，或不在门店营业时间内
+          content: { application/json: { schema: { $ref: '#/components/schemas/Envelope' } } }
+        '422':
+          description: 该时段已约满
+          content: { application/json: { schema: { $ref: '#/components/schemas/Envelope' } } }
+
+  /wx/appointments/{id}/cancel:
+    post:
+      tags: [wx (顾客小程序)]
+      summary: 取消自己的预约（受门店取消时限约束）
+      parameters:
+        - $ref: '#/components/parameters/WxAppId'
+        - { in: path, name: id, required: true, schema: { type: integer } }
+        - { in: query, name: store_id, schema: { type: integer } }
+      responses:
         '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
 
   /integrations:
     get:

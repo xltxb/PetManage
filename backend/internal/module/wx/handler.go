@@ -103,6 +103,90 @@ func (h *Handler) CancelAppointment(c *gin.Context) {
 	response.Success(c, nil)
 }
 
+// storeIDQuery reads the store_id query parameter.
+func storeIDQuery(c *gin.Context) (int64, bool) {
+	storeID, err := strconv.ParseInt(c.Query("store_id"), 10, 64)
+	if err != nil || storeID <= 0 {
+		response.Error(c, apperr.BadRequest("请提供有效的 store_id"))
+		return 0, false
+	}
+	return storeID, true
+}
+
+func (h *Handler) Stores(c *gin.Context) {
+	stores, err := h.svc(c).ListStores(appIDHeader(c))
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	response.Success(c, stores)
+}
+
+func (h *Handler) AvailableSlots(c *gin.Context) {
+	storeID, ok := storeIDQuery(c)
+	if !ok {
+		return
+	}
+	offeringID, err := strconv.ParseInt(c.Query("service_offering_id"), 10, 64)
+	if err != nil || offeringID <= 0 {
+		response.Error(c, apperr.BadRequest("请提供有效的 service_offering_id"))
+		return
+	}
+	slots, err := h.svc(c).AvailableSlots(appIDHeader(c), storeID, offeringID, c.Query("date"), time.Now())
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	response.Success(c, slots)
+}
+
+func (h *Handler) Pets(c *gin.Context) {
+	who, err := h.customerFromHeader(c)
+	if err != nil {
+		response.Error(c, apperr.Unauthorized("无效的小程序登录态"))
+		return
+	}
+	pets, err := h.svc(c).ListPets(appIDHeader(c), who)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	response.Success(c, pets)
+}
+
+func (h *Handler) CreatePet(c *gin.Context) {
+	who, err := h.customerFromHeader(c)
+	if err != nil {
+		response.Error(c, apperr.Unauthorized("无效的小程序登录态"))
+		return
+	}
+	var req CreatePetRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, apperr.BadRequest("参数校验失败: "+err.Error()))
+		return
+	}
+	pet, err := h.svc(c).CreatePet(appIDHeader(c), who, req)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	response.SuccessCreated(c, pet)
+}
+
+func (h *Handler) MyAppointments(c *gin.Context) {
+	who, err := h.customerFromHeader(c)
+	if err != nil {
+		response.Error(c, apperr.Unauthorized("无效的小程序登录态"))
+		return
+	}
+	list, err := h.svc(c).MyAppointments(appIDHeader(c), who, time.Now())
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	response.Success(c, list)
+}
+
 func (h *Handler) customerFromHeader(c *gin.Context) (CustomerIdentity, error) {
 	parts := strings.SplitN(c.GetHeader("Authorization"), " ", 2)
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "bearer") || parts[1] == "" {

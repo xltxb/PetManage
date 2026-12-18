@@ -1,0 +1,20 @@
+<view class="wrap">
+  <view class="card">
+    <view class="title">{{store.name}}</view>
+    <view wx:if="{{store.address}}" class="sub">{{store.address}}</view>
+  </view>
+  <view class="section">可在线预约的服务</view>
+  <view wx:if="{{loading}}" class="empty">加载中…</view>
+  <view wx:elif="{{error}}" class="empty">
+    <view>{{error}}</view>
+    <view class="btn-ghost" style="margin-top: 24rpx" bindtap="load">重试</view>
+  </view>
+  <view wx:elif="{{!offerings.length}}" class="empty">这家门店暂未开放在线预约</view>
+  <view wx:for="{{offerings}}" wx:key="id" class="card row" data-id="{{item.id}}" bindtap="choose">
+    <view>
+      <view class="title">{{item.name}}</view>
+      <view class="sub">约 {{item.duration_min}} 分钟</view>
+    </view>
+    <view class="price">{{item.priceText}}</view>
+  </view>
+</view>

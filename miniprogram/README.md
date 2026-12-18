@@ -1,8 +1,21 @@
-# 小程序端接口封装
+# 爪迹 · 顾客小程序
 
-PawPrint 的顾客端是微信小程序。本目录目前只有接口封装 `utils/api.js`，页面还没有写；以后的小程序页面都通过它调用后端。
+PawPrint 的顾客端，原生微信小程序。用微信开发者工具打开本目录即可，`project.config.json` 里的 `appid` 换成商户自己的小程序 AppID。
 
-## 它做了什么
+## 页面
+
+| 页面 | 路径 | 说明 |
+|------|------|------|
+| 门店选择 | `pages/stores` | 商户的营业门店，选中后记在本地，下次打开标出"上次去过"。底部 tab"预约"。 |
+| 服务列表 | `pages/services` | 所选门店可在线预约的服务、价格和时长。 |
+| 预约 | `pages/book` | 选宠物（没有就当场添加）、未来 7 天的日期、可约时间，确认预约。约满的时间置灰不可选；提交时刚好被约满会提示并刷新时间。 |
+| 我的预约 | `pages/my` | 今天起的预约，北京时间显示；待到店的可以取消（受门店取消时限约束）。底部 tab"我的预约"。 |
+
+可约时间由后端计算：按门店"营业时间"设置，每 30 分钟一个开始时间，同一时段的预约数达到门店在用工位数即约满。下单时后端会再校验一次。
+
+`utils/format.js` 放金额、日期、状态等显示用的纯函数；`utils/store.js` 记住所选门店；`utils/ui.js` 统一错误提示。
+
+## 接口封装 `utils/api.js`
 
 - **每个请求都带 `X-Wx-AppId` 请求头**，值取自 `wx.getAccountInfoSync().miniProgram.appId`。后端靠它确定是哪个商户的小程序；生产环境（`APP_ENV=prod`）不带会被拒绝。
 - 登录：`wx.login()` 拿到 code → `POST /wx/auth/login`（code、门店 ID）→ 后端用该商户的 AppSecret 向微信换取 openid，首次登录自动建档。顾客令牌存在本地（`pawprint.customerToken`）。
@@ -15,9 +28,13 @@ PawPrint 的顾客端是微信小程序。本目录目前只有接口封装 `uti
 ```js
 const api = require('../../utils/api')
 
-await api.login(storeId)                               // 进入门店时登录
+const stores = await api.listStores()
 const offerings = await api.listServiceOfferings(storeId)
-const appt = await api.createAppointment({ storeId, petId, serviceOfferingId, scheduledStart: new Date(...) })
+const slots = await api.availableSlots(storeId, offeringId, '2031-03-05')   // [{ start, label, available }]
+const pets = await api.listPets(storeId)                                   // 未登录时自动登录
+const pet = await api.createPet(storeId, { name: '豆豆', species: 2 })     // 1 狗 2 猫 9 其他
+const appt = await api.createAppointment({ storeId, petId, serviceOfferingId, scheduledStart: slots[0].start })
+const mine = await api.myAppointments(storeId)
 await api.cancelAppointment(appt.id, storeId)
 ```
 
@@ -25,11 +42,14 @@ await api.cancelAppointment(appt.id, storeId)
 
 1. 在 `config.js` 里把 `API_BASE` 改成后端地址（HTTPS），并在微信公众平台把这个域名加到"request 合法域名"。
 2. 商户在后台"系统设置 → 第三方配置 → 微信小程序"里填写这个小程序的 AppID 和 AppSecret。没有登记的 AppID，后端返回"小程序未登记"。
+3. 在后台"服务项目"里把要开放的服务勾选为"可在线预约"，并在门店设置里填好营业时间（默认 09:00–21:00）。在用工位数决定同一时段能约几单。
 
 ## 测试
 
 ```bash
-node --test miniprogram/utils/api.test.js
+node --test miniprogram/utils/api.test.js miniprogram/utils/format.test.js miniprogram/test/pages.test.js
 ```
 
-测试用假的 `wx` 对象验证：请求头、登录流程、令牌失效后重新登录、错误处理。
+- `utils/api.test.js`：用假的 `wx` 对象验证请求头、登录流程、令牌失效后重新登录、错误处理。
+- `utils/format.test.js`：金额、北京时间日期、状态和宠物表单校验。
+- `test/pages.test.js`：`test/harness.js` 模拟 `Page()`、`setData`、本地存储、网络请求和跳转，在 Node 里跑四个页面的逻辑（选门店、加宠物、选时间、约满提示、取消预约等）。WXML 和样式要在微信开发者工具里看效果。

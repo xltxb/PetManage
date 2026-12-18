@@ -114,7 +114,7 @@ func TestAppIDMustOwnTheStore(t *testing.T) {
 		t.Fatalf("offerings of another tenant's store: %v", err)
 	}
 	// A tenant-1 customer using tenant 2's AppID.
-	start := time.Date(2026, 6, 3, 10, 0, 0, 0, time.UTC)
+	start := time.Date(2031, 6, 3, 2, 0, 0, 0, time.UTC)
 	if _, err := svc.CreateAppointment("wxB", me, CreateAppointmentRequest{StoreID: 2, PetID: 2, ServiceOfferingID: 8, ScheduledStart: start}); errCode(err) != errcode.NotFound || appt.req.StoreID != 0 {
 		t.Fatalf("booking through another tenant's AppID: %v", err)
 	}

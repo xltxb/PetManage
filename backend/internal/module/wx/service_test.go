@@ -2,6 +2,7 @@ package wx
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -19,6 +20,9 @@ type fakeRepo struct {
 	offering     *ServiceOffering
 	petOwners    map[int64]int64
 	storeTenants map[int64]int64
+	stations     int64
+	busy         [][2]time.Time
+	listedFrom   time.Time
 }
 
 func newFakeRepo() *fakeRepo {
@@ -31,6 +35,56 @@ func newFakeRepo() *fakeRepo {
 
 // me is customer 1 of tenant 1.
 var me = CustomerIdentity{TenantID: 1, CustomerID: 1}
+
+func (f *fakeRepo) FindTenantIDByCode(code string) (int64, error) {
+	if code == "default" {
+		return 1, nil
+	}
+	return 0, gorm.ErrRecordNotFound
+}
+
+func (f *fakeRepo) ListStores(tenantID int64) ([]Store, error) {
+	var out []Store
+	for id, t := range f.storeTenants {
+		if t == tenantID {
+			out = append(out, Store{ID: id, Name: fmt.Sprintf("店%d", id)})
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) ListPets(tenantID, customerID int64) ([]Pet, error) {
+	var out []Pet
+	for id, owner := range f.petOwners {
+		if tenantID == 1 && owner == customerID {
+			out = append(out, Pet{ID: id, Name: fmt.Sprintf("宠物%d", id)})
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) CreatePet(tenantID, customerID int64, req CreatePetRequest) (int64, error) {
+	id := int64(100 + len(f.petOwners))
+	f.petOwners[id] = customerID
+	return id, nil
+}
+
+func (f *fakeRepo) ListCustomerAppointments(tenantID, customerID int64, from time.Time) ([]MyAppointment, error) {
+	f.listedFrom = from
+	return []MyAppointment{{ID: 99}}, nil
+}
+
+func (f *fakeRepo) CountStations(tenantID, storeID int64) (int64, error) { return f.stations, nil }
+
+func (f *fakeRepo) CountBusy(tenantID, storeID int64, start, end time.Time) (int64, error) {
+	var n int64
+	for _, b := range f.busy {
+		if b[0].Before(end) && b[1].After(start) {
+			n++
+		}
+	}
+	return n, nil
+}
 
 func (f *fakeRepo) FindStoreTenant(storeID int64) (int64, error) {
 	t, ok := f.storeTenants[storeID]
@@ -132,7 +186,7 @@ func TestCreateAppointmentUsesAppointmentRules(t *testing.T) {
 	repo := newFakeRepo()
 	appt := &fakeAppointmentCreator{}
 	svc := newDevService(repo, appt)
-	start := time.Date(2026, 6, 3, 10, 0, 0, 0, time.UTC)
+	start := time.Date(2031, 6, 3, 2, 0, 0, 0, time.UTC)
 
 	_, err := svc.CreateAppointment("", me, CreateAppointmentRequest{
 		StoreID: 1, PetID: 2, ScheduledStart: start, ServiceOfferingID: 8,
@@ -153,7 +207,7 @@ func TestCreateAppointmentRejectsWhenOnlineBookingDisabled(t *testing.T) {
 	}))
 
 	_, err := svc.CreateAppointment("", me, CreateAppointmentRequest{
-		StoreID: 1, PetID: 2, ScheduledStart: time.Date(2026, 6, 3, 10, 0, 0, 0, time.UTC), ServiceOfferingID: 8,
+		StoreID: 1, PetID: 2, ScheduledStart: time.Date(2031, 6, 3, 2, 0, 0, 0, time.UTC), ServiceOfferingID: 8,
 	})
 	if err == nil {
 		t.Fatal("expected online booking disabled error")
@@ -262,7 +316,7 @@ func TestCreateAppointmentRejectsOtherCustomersPet(t *testing.T) {
 
 	for _, petID := range []int64{5, 404} {
 		_, err := svc.CreateAppointment("", me, CreateAppointmentRequest{
-			StoreID: 1, PetID: petID, ScheduledStart: time.Date(2026, 6, 3, 10, 0, 0, 0, time.UTC), ServiceOfferingID: 8,
+			StoreID: 1, PetID: petID, ScheduledStart: time.Date(2031, 6, 3, 2, 0, 0, 0, time.UTC), ServiceOfferingID: 8,
 		})
 		if err == nil {
 			t.Fatalf("pet %d: expected ownership error", petID)
@@ -304,7 +358,7 @@ func TestLoginKeepsTenantsApart(t *testing.T) {
 func TestCustomerCannotUseAnotherTenantsStore(t *testing.T) {
 	appt := &fakeAppointmentCreator{}
 	svc := newDevService(newFakeRepo(), appt)
-	start := time.Date(2026, 6, 3, 10, 0, 0, 0, time.UTC)
+	start := time.Date(2031, 6, 3, 2, 0, 0, 0, time.UTC)
 
 	_, err := svc.CreateAppointment("", me, CreateAppointmentRequest{StoreID: 2, PetID: 2, ScheduledStart: start, ServiceOfferingID: 8})
 	if err == nil || appt.req.StoreID != 0 {

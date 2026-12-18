@@ -1,6 +1,8 @@
 package wx
 
 import (
+	"time"
+
 	"gorm.io/gorm"
 
 	"pawprint/backend/internal/module/member"
@@ -19,6 +21,18 @@ type Repository interface {
 	ListBookableOfferings(tenantID, storeID int64) ([]ServiceOffering, error)
 	FindOffering(tenantID, id, storeID int64) (*ServiceOffering, error)
 	FindPetOwnerID(tenantID, petID int64) (int64, error)
+
+	// FindTenantIDByCode resolves the default tenant for development
+	// requests without an AppID.
+	FindTenantIDByCode(code string) (int64, error)
+	ListStores(tenantID int64) ([]Store, error)
+	ListPets(tenantID, customerID int64) ([]Pet, error)
+	CreatePet(tenantID, customerID int64, req CreatePetRequest) (int64, error)
+	ListCustomerAppointments(tenantID, customerID int64, from time.Time) ([]MyAppointment, error)
+	// CountStations is how many bookings a store can serve at once.
+	CountStations(tenantID, storeID int64) (int64, error)
+	// CountBusy counts the store's live bookings overlapping [start, end).
+	CountBusy(tenantID, storeID int64, start, end time.Time) (int64, error)
 }
 
 type repo struct {
@@ -83,4 +97,64 @@ func (r *repo) FindPetOwnerID(tenantID, petID int64) (int64, error) {
 		Where("tenant_id = ? AND id = ? AND deleted_at IS NULL", tenantID, petID).
 		Take(&owner).Error
 	return owner.CustomerID, err
+}
+
+func (r *repo) FindTenantIDByCode(code string) (int64, error) {
+	var row struct{ ID int64 }
+	err := r.db.Table("tenants").Select("id").
+		Where("code = ? AND status = 1 AND deleted_at IS NULL", code).Take(&row).Error
+	return row.ID, err
+}
+
+func (r *repo) ListStores(tenantID int64) ([]Store, error) {
+	out := []Store{}
+	err := r.db.Raw(`SELECT id, name, COALESCE(address, '') AS address, COALESCE(phone, '') AS phone
+		FROM stores WHERE tenant_id = ? AND status = 1 AND deleted_at IS NULL ORDER BY id`, tenantID).Scan(&out).Error
+	return out, err
+}
+
+func (r *repo) ListPets(tenantID, customerID int64) ([]Pet, error) {
+	out := []Pet{}
+	err := r.db.Raw(`SELECT id, name, species, COALESCE(breed, '') AS breed FROM pets
+		WHERE tenant_id = ? AND customer_id = ? AND deleted_at IS NULL ORDER BY id`, tenantID, customerID).Scan(&out).Error
+	return out, err
+}
+
+func (r *repo) CreatePet(tenantID, customerID int64, req CreatePetRequest) (int64, error) {
+	var id int64
+	err := r.db.Raw(`INSERT INTO pets (tenant_id, customer_id, name, species, breed, gender)
+		VALUES (?, ?, ?, ?, NULLIF(?, ''), ?) RETURNING id`,
+		tenantID, customerID, req.Name, req.Species, req.Breed, req.Gender).Scan(&id).Error
+	return id, err
+}
+
+func (r *repo) ListCustomerAppointments(tenantID, customerID int64, from time.Time) ([]MyAppointment, error) {
+	out := []MyAppointment{}
+	err := r.db.Raw(`SELECT a.id, a.store_id, s.name AS store_name, a.status, a.scheduled_start, a.scheduled_end,
+		COALESCE(p.name, '') AS pet_name,
+		COALESCE((SELECT ai.service_name FROM appointment_items ai
+		          WHERE ai.appointment_id = a.id AND ai.tenant_id = a.tenant_id ORDER BY ai.id LIMIT 1), '') AS service_name
+		FROM appointments a
+		JOIN stores s ON s.id = a.store_id AND s.tenant_id = a.tenant_id
+		LEFT JOIN pets p ON p.id = a.pet_id AND p.tenant_id = a.tenant_id
+		WHERE a.tenant_id = ? AND a.customer_id = ? AND a.scheduled_start >= ?
+		ORDER BY a.scheduled_start`, tenantID, customerID, from).Scan(&out).Error
+	return out, err
+}
+
+func (r *repo) CountStations(tenantID, storeID int64) (int64, error) {
+	var n int64
+	err := r.db.Raw(`SELECT count(*) FROM stations WHERE tenant_id = ? AND store_id = ? AND status = 1 AND deleted_at IS NULL`,
+		tenantID, storeID).Scan(&n).Error
+	return n, err
+}
+
+func (r *repo) CountBusy(tenantID, storeID int64, start, end time.Time) (int64, error) {
+	var n int64
+	err := r.db.Raw(`SELECT count(*) FROM appointments
+		WHERE tenant_id = ? AND store_id = ? AND deleted_at IS NULL
+		  AND status IN ('pending', 'arrived', 'in_progress')
+		  AND scheduled_start < ? AND COALESCE(scheduled_end, scheduled_start + interval '30 minutes') > ?`,
+		tenantID, storeID, end, start).Scan(&n).Error
+	return n, err
 }

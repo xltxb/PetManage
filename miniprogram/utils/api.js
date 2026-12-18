@@ -127,6 +127,36 @@ function createApi(options) {
     customerId: () => wx.getStorageSync(CUSTOMER_KEY) || 0,
     appId,
 
+    // The merchant's open stores.
+    listStores() {
+      return send('GET', '/wx/stores')
+    },
+
+    // Start times of one day (YYYY-MM-DD) for a service: [{ start, label, available }].
+    availableSlots(storeId, serviceOfferingId, date) {
+      return send('GET', '/wx/available-slots', {
+        query: { store_id: storeId, service_offering_id: serviceOfferingId, date },
+      })
+    },
+
+    // The customer's pets.
+    listPets(storeId) {
+      return authed('GET', '/wx/pets', {}, storeId)
+    },
+
+    // Add a pet. species: 1 dog, 2 cat, 9 other; gender: 0 unknown, 1 male, 2 female.
+    createPet(storeId, { name, species, breed, gender }) {
+      return authed('POST', '/wx/pets', {
+        data: { store_id: storeId, name, species, breed: breed || '', gender: gender || 0 },
+        idempotent: true,
+      }, storeId)
+    },
+
+    // The customer's appointments from today on.
+    myAppointments(storeId) {
+      return authed('GET', '/wx/appointments', {}, storeId)
+    },
+
     // Services of a store that can be booked online.
     listServiceOfferings(storeId) {
       return send('GET', '/wx/service-offerings', { query: { store_id: storeId } })
@@ -167,6 +197,11 @@ module.exports = {
   isLoggedIn: () => instance().isLoggedIn(),
   customerId: () => instance().customerId(),
   listServiceOfferings: (...a) => instance().listServiceOfferings(...a),
+  listStores: () => instance().listStores(),
+  availableSlots: (...a) => instance().availableSlots(...a),
+  listPets: (...a) => instance().listPets(...a),
+  createPet: (...a) => instance().createPet(...a),
+  myAppointments: (...a) => instance().myAppointments(...a),
   createAppointment: (...a) => instance().createAppointment(...a),
   cancelAppointment: (...a) => instance().cancelAppointment(...a),
 }
