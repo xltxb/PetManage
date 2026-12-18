@@ -3,6 +3,7 @@ package wx
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,6 +31,8 @@ type fakeRepo struct {
 	merged       [][2]int64
 	phoneTaken   bool
 	strict       bool
+	messages     []messageRow
+	messageCall  []interface{}
 }
 
 func (f *fakeRepo) FindCustomer(tenantID, customerID int64) (*member.Customer, error) {
@@ -76,6 +79,29 @@ func (f *fakeRepo) MergeCustomer(tenantID, fromID, intoID int64) error {
 		f.retired = map[int64]bool{}
 	}
 	f.retired[fromID] = true
+	return nil
+}
+
+func (f *fakeRepo) ListMessages(tenantID, customerID int64, codes []string, limit, offset int) ([]messageRow, error) {
+	f.messageCall = []interface{}{tenantID, customerID, strings.Join(codes, ","), limit, offset}
+	return f.messages, nil
+}
+
+func (f *fakeRepo) CountUnreadMessages(tenantID, customerID int64, codes []string) (int64, error) {
+	var n int64
+	for _, m := range f.messages {
+		if m.ReadAt == nil {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (f *fakeRepo) MarkMessagesRead(tenantID, customerID int64, codes []string) error {
+	now := time.Now()
+	for i := range f.messages {
+		f.messages[i].ReadAt = &now
+	}
 	return nil
 }
 

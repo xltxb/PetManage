@@ -53,6 +53,13 @@ type Repository interface {
 	// account) to customer into (a member registered in store), adds up
 	// their balances, binds into to from's openid and retires from.
 	MergeCustomer(tenantID, fromID, intoID int64) error
+
+	// ListMessages pages the customer's notifications of the given template
+	// codes, newest first, one per event (an event sent on several channels
+	// is listed once).
+	ListMessages(tenantID, customerID int64, codes []string, limit, offset int) ([]messageRow, error)
+	CountUnreadMessages(tenantID, customerID int64, codes []string) (int64, error)
+	MarkMessagesRead(tenantID, customerID int64, codes []string) error
 }
 
 type repo struct {
@@ -372,4 +379,49 @@ func isUniqueViolation(err error) bool {
 		return coded.SQLState() == "23505"
 	}
 	return errors.Is(err, gorm.ErrDuplicatedKey)
+}
+
+// messageEvents picks one log per event: the same template and payload
+// within a minute, preferring the in-app copy.
+const messageEvents = `SELECT DISTINCT ON (l.template_code, l.payload::text, date_trunc('minute', l.created_at)) l.*
+	FROM notification_logs l
+	WHERE l.tenant_id = ? AND l.customer_id = ? AND l.template_code IN ?
+	ORDER BY l.template_code, l.payload::text, date_trunc('minute', l.created_at),
+		CASE l.channel WHEN 'inapp' THEN 0 WHEN 'wechat_mp' THEN 1 ELSE 2 END, l.id`
+
+func (r *repo) ListMessages(tenantID, customerID int64, codes []string, limit, offset int) ([]messageRow, error) {
+	var rows []messageRow
+	err := r.db.Raw(`WITH m AS (`+messageEvents+`)
+		SELECT m.id, m.template_code, COALESCE(m.payload::text, '{}') AS payload, m.created_at, m.read_at,
+			COALESCE(t.title, '') AS title, COALESCE(t.content, '') AS content,
+			a.id AS appointment_id, a.scheduled_start,
+			COALESCE(s.name, '') AS store_name, COALESCE(p.name, '') AS pet_name,
+			COALESCE((SELECT string_agg(ai.service_name, '、' ORDER BY ai.id) FROM appointment_items ai
+				WHERE ai.tenant_id = a.tenant_id AND ai.appointment_id = a.id), '') AS service_name
+		FROM m
+		LEFT JOIN LATERAL (SELECT nt.title, nt.content FROM notification_templates nt
+			WHERE nt.code = m.template_code AND nt.channel = m.channel AND nt.status = 1
+				AND (nt.tenant_id = m.tenant_id OR nt.tenant_id IS NULL)
+			ORDER BY nt.tenant_id NULLS LAST LIMIT 1) t ON true
+		LEFT JOIN appointments a ON a.tenant_id = m.tenant_id AND a.customer_id = m.customer_id
+			AND a.id = CASE WHEN m.payload->>'appointment_id' ~ '^[0-9]{1,18}$'
+				THEN (m.payload->>'appointment_id')::bigint END
+		LEFT JOIN stores s ON s.tenant_id = m.tenant_id AND s.id = COALESCE(a.store_id, m.store_id)
+		LEFT JOIN pets p ON p.tenant_id = m.tenant_id AND p.id = a.pet_id
+		ORDER BY m.created_at DESC, m.id DESC LIMIT ? OFFSET ?`,
+		tenantID, customerID, codes, limit, offset).Scan(&rows).Error
+	return rows, err
+}
+
+func (r *repo) CountUnreadMessages(tenantID, customerID int64, codes []string) (int64, error) {
+	var n int64
+	err := r.db.Raw(`SELECT count(*) FROM (`+messageEvents+`) m WHERE m.read_at IS NULL`,
+		tenantID, customerID, codes).Scan(&n).Error
+	return n, err
+}
+
+func (r *repo) MarkMessagesRead(tenantID, customerID int64, codes []string) error {
+	return r.db.Exec(`UPDATE notification_logs SET read_at = now()
+		WHERE tenant_id = ? AND customer_id = ? AND template_code IN ? AND read_at IS NULL`,
+		tenantID, customerID, codes).Error
 }

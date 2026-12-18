@@ -119,6 +119,7 @@ psql "$DB_DSN" -f backend/migrations/000004_multi_tenant.up.sql
 psql "$DB_DSN" -f backend/migrations/000005_tenant_id_required.up.sql
 psql "$DB_DSN" -f backend/migrations/000006_row_level_security.up.sql
 psql "$DB_DSN" -f backend/migrations/000007_unique_mini_program_appid.up.sql
+psql "$DB_DSN" -f backend/migrations/000008_notification_read_at.up.sql
 ```
 
 迁移 000006 为业务表开启了数据库行级安全（RLS）：每个连接只能看到、写入自己商户的数据。**超级用户和带 BYPASSRLS 的角色不受 RLS 约束**，而 Docker 官方镜像里 `POSTGRES_USER` 建的账号正是超级用户。所以迁移用上面的账号执行，服务改用一个普通角色连接：

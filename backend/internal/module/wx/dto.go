@@ -136,3 +136,33 @@ type BindPhoneResponse struct {
 	Merged     bool   `json:"merged"`
 	Phone      string `json:"phone"` // masked
 }
+
+// Message is a notification as the customer reads it in the mini-program.
+type Message struct {
+	ID        int64     `json:"id"`
+	Code      string    `json:"code"`
+	Title     string    `json:"title"`
+	Content   string    `json:"content"`
+	StoreName string    `json:"store_name"`
+	CreatedAt time.Time `json:"created_at"`
+	Read      bool      `json:"read"`
+	// Link is the mini-program page the message leads to, or "".
+	Link string `json:"link"`
+}
+
+// messageRow is a notification log with its template and, for appointment
+// notifications, the appointment's current details.
+type messageRow struct {
+	ID             int64
+	TemplateCode   string
+	Payload        string
+	CreatedAt      time.Time
+	ReadAt         *time.Time
+	Title          string
+	Content        string
+	AppointmentID  *int64
+	ScheduledStart *time.Time
+	StoreName      string
+	PetName        string
+	ServiceName    string
+}
