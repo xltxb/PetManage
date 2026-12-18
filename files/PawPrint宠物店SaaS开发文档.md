@@ -63,7 +63,7 @@
 
 | 层 | 选型 |
 |----|------|
-| 管理后台前端 | Vue 3 + TypeScript + Vite + Tailwind CSS + Pinia（状态）+ Vue Router + Axios |
+| 管理后台前端 | React 19 + TypeScript + Vite + Tailwind CSS v4 + Zustand（状态）+ React Router + Axios |
 | 顾客端 | 微信小程序原生（或 uni-app，二选一由开发方决定并记录于 DECISIONS.md，默认**微信小程序原生**） |
 | 后端 | Go 1.22+ + Gin + GORM（ORM）+ golang-migrate（迁移） |
 | 数据库 | PostgreSQL 15+ |
@@ -109,15 +109,16 @@ backend/
 ```
 admin/
 ├── src/
-│   ├── api/          # axios 封装 + 各模块接口
-│   ├── router/
-│   ├── stores/       # pinia: auth, store(当前门店), ...
+│   ├── main.tsx      # 入口
+│   ├── router.tsx    # 路由表与登录守卫（React Router，页面按需加载）
+│   ├── api/          # axios 封装：员工端 client、平台后台 platform
+│   ├── stores/       # zustand: auth（登录、当前门店、token）
 │   ├── layouts/      # AppShell（侧边栏+顶栏，对应设计稿）
-│   ├── views/        # 每个模块一个目录
-│   ├── components/   # KPI卡、表格、看板、环图、时间线等
-│   ├── styles/       # tailwind + 设计令牌（见 §2.4）
-│   └── utils/        # money, datetime, permission 指令 v-perm
-└── tailwind.config.ts
+│   ├── views/        # 每个模块一个目录（.tsx + 页面 CSS Modules）
+│   ├── components/   # KPI卡、选择器、空状态等共用组件
+│   ├── lib/          # money, datetime(门店时区), 商户与员工权限判断、表单校验
+│   └── style.css     # tailwind 入口 + 设计令牌（见 §2.4）
+└── vite.config.ts    # React 与 Tailwind v4 插件（@tailwindcss/vite），无 tailwind.config.ts
 ```
 
 ### 2.4 设计令牌（必须与设计稿一致）
