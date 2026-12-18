@@ -32,6 +32,9 @@ type Service struct {
 	exchanger    SessionExchanger
 	devLogin     bool
 	bindTenant   func(tenantID int64) error
+
+	defaultTenantCode string
+	now               func() time.Time
 }
 
 // WithTenantBinder is called with the request's tenant as soon as it is
@@ -79,7 +82,7 @@ func WithSettings(p SettingsProvider) Option {
 }
 
 func NewService(repo Repository, appointments AppointmentCreator, opts ...Option) *Service {
-	s := &Service{repo: repo, appointments: appointments}
+	s := &Service{repo: repo, appointments: appointments, now: time.Now}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -271,6 +274,10 @@ func (s *Service) CreateAppointment(appID string, who CustomerIdentity, req Crea
 			return nil, apperr.NotFound("服务项目不存在或不可线上预约")
 		}
 		return nil, apperr.Internal(err)
+	}
+
+	if err := s.checkSlot(tenantID, req.StoreID, req.ScheduledStart, offering.DurationMin, s.now()); err != nil {
+		return nil, err
 	}
 
 	return s.appointments.Create(tenantID, appointment.CreateAppointmentRequest{

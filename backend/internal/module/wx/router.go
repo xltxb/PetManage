@@ -9,5 +9,10 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, idem, loginLimit gin.Handler
 		wx.GET("/service-offerings", h.ServiceOfferings)
 		wx.POST("/appointments", idem, h.CreateAppointment)
 		wx.POST("/appointments/:id/cancel", h.CancelAppointment)
+		wx.GET("/appointments", h.MyAppointments)
+		wx.GET("/stores", h.Stores)
+		wx.GET("/available-slots", h.AvailableSlots)
+		wx.GET("/pets", h.Pets)
+		wx.POST("/pets", idem, h.CreatePet)
 	}
 }
