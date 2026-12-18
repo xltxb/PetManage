@@ -23,6 +23,38 @@ type fakeRepo struct {
 	stations     int64
 	busy         [][2]time.Time
 	listedFrom   time.Time
+	tiers        []member.MembershipTier
+	ledgerCall   []interface{}
+	ordersCall   []interface{}
+}
+
+func (f *fakeRepo) FindCustomer(tenantID, customerID int64) (*member.Customer, error) {
+	for _, c := range f.customers {
+		if c.TenantID == tenantID && c.ID == customerID {
+			return c, nil
+		}
+	}
+	return nil, gorm.ErrRecordNotFound
+}
+
+func (f *fakeRepo) ListTiers(tenantID int64) ([]member.MembershipTier, error) {
+	var out []member.MembershipTier
+	for _, t := range f.tiers {
+		if t.TenantID == tenantID {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) ListLedger(tenantID, customerID int64, kind string, limit, offset int) ([]LedgerEntry, error) {
+	f.ledgerCall = []interface{}{tenantID, customerID, kind, limit, offset}
+	return nil, nil
+}
+
+func (f *fakeRepo) ListOrders(tenantID, customerID int64, limit, offset int) ([]Order, error) {
+	f.ordersCall = []interface{}{tenantID, customerID, limit, offset}
+	return nil, nil
 }
 
 func newFakeRepo() *fakeRepo {
