@@ -1,0 +1,5 @@
+.msg-body { margin: 16rpx 0; line-height: 1.6; color: #231E18; }
+.dot {
+  display: inline-block; width: 14rpx; height: 14rpx; border-radius: 50%;
+  background: #E26B41; margin-right: 12rpx; vertical-align: middle;
+}

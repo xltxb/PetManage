@@ -34,6 +34,8 @@ function fakeWx(routes) {
     showToast: ({ title }) => log.toasts.push(title),
     showModal: (opts) => { log.modals.push(opts); setImmediate(() => opts.success({ confirm: wx.modalAnswer })) },
     setNavigationBarTitle: () => {},
+    setTabBarBadge: ({ index, text }) => { log.badge = { index, text } },
+    removeTabBarBadge: ({ index }) => { log.badge = { index, text: '' } },
     stopPullDownRefresh: () => {},
   }
   return wx

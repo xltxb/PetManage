@@ -285,3 +285,42 @@ func (h *Handler) BindPhone(c *gin.Context) {
 	}
 	response.Success(c, resp)
 }
+
+func (h *Handler) Messages(c *gin.Context) {
+	who, ok := h.customer(c)
+	if !ok {
+		return
+	}
+	page, size := pageQuery(c)
+	list, err := h.svc(c).Messages(appIDHeader(c), who, page, size)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	response.Success(c, list)
+}
+
+func (h *Handler) UnreadMessages(c *gin.Context) {
+	who, ok := h.customer(c)
+	if !ok {
+		return
+	}
+	n, err := h.svc(c).UnreadMessages(appIDHeader(c), who)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	response.Success(c, gin.H{"count": n})
+}
+
+func (h *Handler) ReadMessages(c *gin.Context) {
+	who, ok := h.customer(c)
+	if !ok {
+		return
+	}
+	if err := h.svc(c).ReadMessages(appIDHeader(c), who); err != nil {
+		writeError(c, err)
+		return
+	}
+	response.Success(c, nil)
+}

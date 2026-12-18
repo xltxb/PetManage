@@ -1,4 +1,5 @@
 const api = require('../../utils/api')
+const { refreshBadge } = require('../../utils/badge')
 const { money, discountLabel, tierProgress } = require('../../utils/format')
 const { pickedStore } = require('../../utils/store')
 const { errorText, toast } = require('../../utils/ui')
@@ -7,6 +8,7 @@ Page({
   data: { loading: true, error: '', noStore: false, me: null, card: null, binding: false },
 
   onShow() {
+    refreshBadge()
     return this.load()
   },
 
