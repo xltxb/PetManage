@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  integrationConfigured, integrationPayload, newTenantError, newTenantPayload, normalizeTenantCode,
+  callbackURL, emptyIntegrationForm, integrationConfigured, integrationForm, integrationPayload, newTenantError, templateError, newTenantPayload, normalizeTenantCode,
   passwordError, resetPasswordError, roleLabel, secretPlaceholder, tenantCodeError,
 } from './tenant.ts'
 
@@ -48,9 +48,43 @@ test('secretPlaceholder tells whether a secret is stored', () => {
 
 test('integrationPayload omits an empty secret and adds sms extras', () => {
   const form = { app_id: ' wx1 ', secret: '', provider: ' aliyun ', sign: '爪迹' }
-  assert.deepEqual(integrationPayload('wechat_mini', form), { app_id: 'wx1' })
-  assert.deepEqual(integrationPayload('wechat_mp', { ...form, secret: 's3' }), { app_id: 'wx1', secret: 's3' })
+  assert.deepEqual(integrationPayload('wechat_mini', form), { app_id: 'wx1', extra: {} })
+  assert.deepEqual(integrationPayload('wechat_mp', { ...form, secret: 's3' }), { app_id: 'wx1', secret: 's3', extra: {} })
   assert.deepEqual(integrationPayload('sms', form), { app_id: 'wx1', extra: { provider: 'aliyun', sign: '爪迹' } })
+})
+
+test('WeChat templates and the server token round-trip through extra', () => {
+  const form = emptyIntegrationForm()
+  form.app_id = 'wxMP'
+  form.token = ' tok '
+  form.templates.visit_reminder = { id: ' TPL1 ', data: 'thing1={petName}\n\n time2={time} ' }
+  const body = integrationPayload('wechat_mp', form)
+  assert.deepEqual(body.extra, { server_token: 'tok', 'tpl.visit_reminder': 'TPL1', 'data.visit_reminder': 'thing1={petName}\ntime2={time}' })
+  const back = integrationForm({ app_id: 'wxMP', extra: body.extra! })
+  assert.equal(back.token, 'tok')
+  assert.deepEqual(back.templates.visit_reminder, { id: 'TPL1', data: 'thing1={petName}\ntime2={time}' })
+  assert.deepEqual(back.templates.vaccine_due, { id: '', data: '' })
+  // The mini program has no server token.
+  assert.equal(integrationPayload('wechat_mini', form).extra!.server_token, undefined)
+  // ";" separated lines (as the server also accepts) show one per line.
+  assert.equal(integrationForm({ app_id: 'x', extra: { 'data.vaccine_due': 'a=1;b=2' } }).templates.vaccine_due.data, 'a=1\nb=2')
+})
+
+test('templateError wants an ID with field lines and field=value lines', () => {
+  const form = emptyIntegrationForm()
+  assert.equal(templateError(form), '')
+  form.templates.appointment_confirmed = { id: 'T', data: '' }
+  assert.equal(templateError(form), '预约成功：填了模板 ID，请填写字段对应')
+  form.templates.appointment_confirmed = { id: '', data: 'thing1={petName}' }
+  assert.equal(templateError(form), '预约成功：请填写模板 ID')
+  form.templates.appointment_confirmed = { id: 'T', data: 'thing1 {petName}' }
+  assert.match(templateError(form), /应为 字段名=内容/)
+  form.templates.appointment_confirmed = { id: 'T', data: 'thing1={petName}\ntime2={time}' }
+  assert.equal(templateError(form), '')
+})
+
+test('callbackURL names the tenant', () => {
+  assert.equal(callbackURL('https://pet.example.com/', 'paw-01'), 'https://pet.example.com/api/v1/wechat-mp/paw-01/events')
 })
 
 const goodTenant = {

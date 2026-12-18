@@ -5,17 +5,14 @@ import { CardHeader, Notice } from '../../components/ui'
 import { errorMessage } from '../../lib/http'
 import { formatStoreDateTime } from '../../lib/storeTime'
 import {
-  integrationConfigured, integrationKinds, integrationPayload, secretPlaceholder,
-  type Integration, type IntegrationKind,
+  callbackURL, emptyIntegrationForm, integrationConfigured, integrationForm, integrationKinds, integrationPayload,
+  messageCodes, messagePlaceholders, secretPlaceholder, templateError,
+  type Integration, type IntegrationForm, type IntegrationKind,
 } from '../../lib/tenant'
+import { useAuthStore } from '../../stores/auth'
 import s from './SettingView.module.css'
 
-interface KindForm {
-  app_id: string
-  secret: string
-  provider: string
-  sign: string
-}
+type KindForm = IntegrationForm
 
 interface KindState {
   item?: Integration
@@ -25,7 +22,6 @@ interface KindState {
   success: string
 }
 
-const emptyForm: KindForm = { app_id: '', secret: '', provider: '', sign: '' }
 
 const icons: Record<IntegrationKind, { icon: LucideIcon; tone: string }> = {
   wechat_mini: { icon: Smartphone, tone: 'pine' },
@@ -40,14 +36,17 @@ const saveLabels: Record<IntegrationKind, string> = {
   sms: '保存短信配置',
 }
 
-/** The editable fields of a saved item; the secret is write-only and always starts empty. */
-function formFromItem(item: Integration): KindForm {
-  return { app_id: item.app_id || '', secret: '', provider: item.extra?.provider || '', sign: item.extra?.sign || '' }
+const formFromItem = (item: Integration): KindForm => integrationForm(item)
+
+// What each WeChat app sends, shown above its templates.
+const templateHelp: Partial<Record<IntegrationKind, string>> = {
+  wechat_mp: '关注了公众号的顾客收到公众号模板消息，点开进入小程序消息页。需与小程序绑定同一微信开放平台账号（用 UnionID 对应顾客），并在下方填写服务器配置。',
+  wechat_mini: '没关注公众号的顾客，在小程序里授权过订阅的，收到小程序订阅消息（每次授权可发一条）。',
 }
 
 function initialState(): Record<IntegrationKind, KindState> {
   const state = {} as Record<IntegrationKind, KindState>
-  for (const { kind } of integrationKinds) state[kind] = { form: { ...emptyForm }, saving: false, error: '', success: '' }
+  for (const { kind } of integrationKinds) state[kind] = { form: emptyIntegrationForm(), saving: false, error: '', success: '' }
   return state
 }
 
@@ -59,8 +58,15 @@ export default function IntegrationSettings() {
 
   const patch = (kind: IntegrationKind, change: Partial<KindState>) =>
     setKinds((all) => ({ ...all, [kind]: { ...all[kind], ...change } }))
-  const setField = (kind: IntegrationKind, key: keyof KindForm, value: string) =>
+  const setField = (kind: IntegrationKind, key: 'app_id' | 'secret' | 'provider' | 'sign' | 'token', value: string) =>
     setKinds((all) => ({ ...all, [kind]: { ...all[kind], form: { ...all[kind].form, [key]: value } } }))
+  const setTemplate = (kind: IntegrationKind, code: string, key: 'id' | 'data', value: string) =>
+    setKinds((all) => {
+      const form = all[kind].form
+      const templates = { ...form.templates, [code]: { ...form.templates[code], [key]: value } }
+      return { ...all, [kind]: { ...all[kind], form: { ...form, templates } } }
+    })
+  const tenantCode = useAuthStore((st) => st.tenant?.code || '')
 
   const applyItem = (item: Integration) =>
     setKinds((all) => all[item.kind] ? ({ ...all, [item.kind]: { ...all[item.kind], item, form: formFromItem(item) } }) : all)
@@ -88,6 +94,11 @@ export default function IntegrationSettings() {
     const { form } = kinds[kind]
     if (!form.app_id.trim()) {
       patch(kind, { error: `请输入 ${idLabel}`, success: '' })
+      return
+    }
+    const tplError = kind === 'sms' ? '' : templateError(form)
+    if (tplError) {
+      patch(kind, { error: tplError, success: '' })
       return
     }
     patch(kind, { saving: true, error: '', success: '' })
@@ -169,6 +180,64 @@ export default function IntegrationSettings() {
                     <input value={form.sign} onChange={(e) => setField(kind, 'sign', e.target.value)} className="field" placeholder="如 爪迹宠物" aria-label="短信签名" />
                   </label>
                 </div>
+              )}
+              {kind === 'wechat_mp' && (
+                <div className={s.fieldGrid}>
+                  <label className="label">服务器令牌 Token
+                    <input
+                      value={form.token}
+                      onChange={(e) => setField(kind, 'token', e.target.value)}
+                      className="field num"
+                      placeholder="与公众号后台填写的一致"
+                      aria-label="公众号服务器令牌"
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label className="label">服务器地址 URL
+                    <input
+                      readOnly
+                      value={tenantCode ? callbackURL(window.location.origin, tenantCode) : ''}
+                      className="field num"
+                      aria-label="公众号服务器地址"
+                      onFocus={(e) => e.currentTarget.select()}
+                    />
+                  </label>
+                  <span className="text-xs muted">
+                    在公众号后台「设置与开发 → 基本配置 → 服务器配置」填写上面的地址和令牌，消息加解密方式选「明文模式」或「兼容模式」。
+                  </span>
+                </div>
+              )}
+              {(kind === 'wechat_mp' || kind === 'wechat_mini') && (
+                <details className={s.templates}>
+                  <summary>消息模板 · {messageCodes.filter(({ code }) => form.templates[code].id.trim()).length}/{messageCodes.length} 已配置</summary>
+                  <p className="text-xs muted">{templateHelp[kind]} 字段对应每行一个，如 <code>thing1={'{petName}'}</code>；可用 {messagePlaceholders.join(' ')}。</p>
+                  {messageCodes.map(({ code, label }) => (
+                    <div key={code} className={`${s.fieldGrid} ${s.templateRow}`}>
+                      <label className="label">{label} · 模板 ID
+                        <input
+                          value={form.templates[code].id}
+                          onChange={(e) => setTemplate(kind, code, 'id', e.target.value)}
+                          className="field num"
+                          aria-label={`${title} ${label}模板 ID`}
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+                      </label>
+                      <label className="label">{label} · 字段对应
+                        <textarea
+                          value={form.templates[code].data}
+                          onChange={(e) => setTemplate(kind, code, 'data', e.target.value)}
+                          className="field num"
+                          rows={2}
+                          placeholder={'thing1={petName}\ntime2={time}'}
+                          aria-label={`${title} ${label}字段对应`}
+                          spellCheck={false}
+                        />
+                      </label>
+                    </div>
+                  ))}
+                </details>
               )}
               {error && <Notice kind="error">{error}</Notice>}
               {success && <Notice kind="success">{success}</Notice>}
