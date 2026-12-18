@@ -1,0 +1,27 @@
+<view class="wrap">
+  <view wx:if="{{noStore}}" class="empty">
+    <view>先选择常去的门店，再查看消息</view>
+    <view class="btn-ghost" style="margin-top: 24rpx" bindtap="goStores">选择门店</view>
+  </view>
+  <block wx:else>
+    <view wx:if="{{!list.length && !loading && !error}}" class="empty">暂无消息</view>
+    <view
+      wx:for="{{list}}" wx:key="id"
+      class="card msg {{item.id === focus ? 'card-active' : ''}}"
+      data-link="{{item.link}}" bindtap="open"
+    >
+      <view class="row">
+        <view class="title"><text wx:if="{{!item.read}}" class="dot"></text>{{item.title}}</view>
+        <view class="sub">{{item.when}}</view>
+      </view>
+      <view class="msg-body">{{item.content}}</view>
+      <view class="row sub">
+        <text>{{item.store}}</text>
+        <text wx:if="{{item.link}}" class="faint">查看 ›</text>
+      </view>
+    </view>
+    <view wx:if="{{loading}}" class="faint" style="text-align: center; padding: 24rpx">加载中…</view>
+    <view wx:elif="{{error}}" class="error" style="text-align: center" bindtap="retry">{{error}}（点此重试）</view>
+    <view wx:elif="{{list.length && !hasMore}}" class="faint" style="text-align: center; padding: 24rpx; font-size: 24rpx">没有更多了</view>
+  </block>
+</view>

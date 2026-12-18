@@ -169,6 +169,21 @@ function createApi(options) {
       return data
     },
 
+    // Notifications for the customer (booking confirmations, reminders),
+    // newest first: [{ id, code, title, content, store_name, created_at, read, link }].
+    messages(storeId, page = 1, pageSize = 20) {
+      return authed('GET', '/wx/messages', { query: { page, page_size: pageSize } }, storeId)
+    },
+
+    async unreadMessages(storeId) {
+      const data = await authed('GET', '/wx/messages/unread-count', {}, storeId)
+      return data.count
+    },
+
+    readMessages(storeId) {
+      return authed('POST', '/wx/messages/read', {}, storeId)
+    },
+
     // The customer's membership card: tier, next tier, stored value, points.
     me(storeId) {
       return authed('GET', '/wx/me', {}, storeId)
@@ -232,6 +247,9 @@ module.exports = {
   myAppointments: (...a) => instance().myAppointments(...a),
   me: (...a) => instance().me(...a),
   bindPhone: (...a) => instance().bindPhone(...a),
+  messages: (...a) => instance().messages(...a),
+  unreadMessages: (...a) => instance().unreadMessages(...a),
+  readMessages: (...a) => instance().readMessages(...a),
   ledger: (...a) => instance().ledger(...a),
   orders: (...a) => instance().orders(...a),
   createAppointment: (...a) => instance().createAppointment(...a),

@@ -1,4 +1,5 @@
 const api = require('../../utils/api')
+const { refreshBadge } = require('../../utils/badge')
 const { pickedStore, pickStore } = require('../../utils/store')
 const { errorText } = require('../../utils/ui')
 
@@ -7,6 +8,10 @@ Page({
 
   onLoad() {
     return this.load()
+  },
+
+  onShow() {
+    refreshBadge()
   },
 
   onPullDownRefresh() {

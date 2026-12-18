@@ -13,6 +13,7 @@ PawPrint 的顾客端，原生微信小程序。用微信开发者工具打开�
 | 我的会员 | `pages/member` | 等级、折扣、升级进度，储值余额、积分、累计消费；入口到明细和消费记录。底部 tab"会员"。 |
 | 储值 / 积分明细 | `pages/ledger?kind=wallet\|points` | 新的在前，上拉加载更多，下拉刷新。 |
 | 消费记录 | `pages/orders` | 已支付、已退款的结算单，含明细、会员优惠、实付和支付方式。 |
+| 消息 | `pages/messages` | 预约成功、到店提醒、疫苗到期等通知，新的在前；打开即标为已读。未读数显示在底部 tab"消息"的角标上。公众号模板消息可落地到 `pages/messages/messages?id=<消息 id>`，该条会高亮。 |
 
 可约时间由后端计算：按门店"营业时间"设置，每 30 分钟一个开始时间，同一时段的预约数达到门店在用工位数即约满。下单时后端会再校验一次。
 
@@ -53,12 +54,12 @@ await api.cancelAppointment(appt.id, storeId)
 ## 测试
 
 ```bash
-node --test miniprogram/utils/api.test.js miniprogram/utils/format.test.js miniprogram/test/pages.test.js miniprogram/test/member.test.js
+node --test miniprogram/utils/api.test.js miniprogram/utils/format.test.js miniprogram/test/pages.test.js miniprogram/test/member.test.js miniprogram/test/messages.test.js
 ```
 
 - `utils/api.test.js`：用假的 `wx` 对象验证请求头、登录流程、令牌失效后重新登录、错误处理。
 - `utils/format.test.js`：金额、北京时间日期、状态和宠物表单校验。
-- `test/pages.test.js`：`test/harness.js` 模拟 `Page()`、`setData`、本地存储、网络请求和跳转，在 Node 里跑页面逻辑（选门店、加宠物、选时间、约满提示、取消预约等）；`test/member.test.js` 覆盖会员卡、明细分页和消费记录。WXML 和样式要在微信开发者工具里看效果。
+- `test/pages.test.js`：`test/harness.js` 模拟 `Page()`、`setData`、本地存储、网络请求和跳转，在 Node 里跑页面逻辑（选门店、加宠物、选时间、约满提示、取消预约等）；`test/member.test.js` 覆盖会员卡、明细分页和消费记录；`test/messages.test.js` 覆盖消息列表、标为已读和 tab 角标。WXML 和样式要在微信开发者工具里看效果。
 
 ## 绑定手机号与会员合并
 

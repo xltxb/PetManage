@@ -6,7 +6,8 @@
     "pages/my/my",
     "pages/member/member",
     "pages/ledger/ledger",
-    "pages/orders/orders"
+    "pages/orders/orders",
+    "pages/messages/messages"
   ],
   "window": {
     "navigationBarBackgroundColor": "#FFFDF8",
@@ -27,6 +28,10 @@
       {
         "pagePath": "pages/my/my",
         "text": "我的预约"
+      },
+      {
+        "pagePath": "pages/messages/messages",
+        "text": "消息"
       },
       {
         "pagePath": "pages/member/member",
