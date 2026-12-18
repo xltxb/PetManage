@@ -3,14 +3,17 @@
 ### 先跑「登录」拿到 token，后续请求自动复用变量。
 
 @host = http://localhost:8080/api/v1
+@platformHost = http://localhost:8080/api/platform
 @storeId = 1
+# 默认商户的编码（迁移 000004 建的 default）；单商户部署登录时可以不填
+@tenantCode = default
 
 ### 1. 员工登录（拿 access token）
 # @name login
 POST {{host}}/auth/login
 Content-Type: application/json
 
-{ "username": "admin", "password": "pawprint123" }
+{ "tenant_code": "{{tenantCode}}", "username": "admin", "password": "pawprint123" }
 
 ### 提取 token（REST Client 语法）
 @access = {{login.response.body.data.access}}
@@ -154,7 +157,65 @@ Authorization: Bearer {{access}}
 X-Store-Id: {{storeId}}
 
 ### 17. 小程序：可在线预约服务（应不含"疫苗·八联"）
+# X-Wx-AppId 是商户在"第三方配置"里登记的小程序 AppID；APP_ENV=prod 时必填，开发环境可省略
 GET {{host}}/wx/service-offerings?store_id=1
+X-Wx-AppId: wx0000000000000000
 
 ### 18. 越权验证：用前台账号尝试收银（先以 frontdesk 登录后替换 token），应 200；用 staff 账号收银应 403
 # 手动：将 @access 替换为 staff 的 token 后重跑 #14，预期 403 code=1002
+
+### ===================== 多商户 =====================
+
+### 19. 第三方配置：查看（密钥不返回，只有 secret_set）
+GET {{host}}/integrations
+Authorization: Bearer {{access}}
+X-Store-Id: {{storeId}}
+
+### 20. 第三方配置：保存小程序（需服务端设置 TENANT_SECRET_KEY；secret 留空则保留原值）
+PUT {{host}}/integrations/wechat_mini
+Authorization: Bearer {{access}}
+X-Store-Id: {{storeId}}
+Content-Type: application/json
+
+{ "app_id": "wx0000000000000000", "secret": "换成真实 AppSecret" }
+
+### 21. 平台后台登录（账号用 backend/cmd/platform-admin 创建）
+# @name platformLogin
+POST {{platformHost}}/auth/login
+Content-Type: application/json
+
+{ "username": "ops", "password": "换成平台管理员密码" }
+
+### 提取平台令牌（与员工令牌互不通用）
+@platformAccess = {{platformLogin.response.body.data.access}}
+
+### 22. 商户列表
+GET {{platformHost}}/tenants
+Authorization: Bearer {{platformAccess}}
+
+### 23. 开通商户（编码重复应 422 code=3002）
+POST {{platformHost}}/tenants
+Authorization: Bearer {{platformAccess}}
+Content-Type: application/json
+
+{ "code": "demo-shop", "name": "演示宠物店", "store_name": "一号店", "admin_username": "boss", "admin_password": "boss-password" }
+
+### 24. 新商户的管理员用商户编码登录
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{ "tenant_code": "demo-shop", "username": "boss", "password": "boss-password" }
+
+### 25. 停用商户（之后该商户登录应 403 code=1004）；启用把 disable 换成 enable
+POST {{platformHost}}/tenants/2/disable
+Authorization: Bearer {{platformAccess}}
+
+### 26. 重置商户员工密码（同时解除锁定）
+POST {{platformHost}}/tenants/2/reset-password
+Authorization: Bearer {{platformAccess}}
+Content-Type: application/json
+
+{ "username": "boss", "password": "new-password" }
+
+### 27. 跨商户验证：用 #24 拿到的令牌（替换 @access 与 @storeId 为新商户的）访问 #12 默认商户会员 4 的充值，应 404
+# 其他商户的 ID 与不存在的 ID 返回同样的错误

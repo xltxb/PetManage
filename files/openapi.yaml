@@ -6,6 +6,10 @@ info:
     接口草案。约定见开发文档 §9。所有业务接口需 Bearer 鉴权与 X-Store-Id 头。
     统一响应包络 { code, message, data, trace_id }；金额单位为分(整数)；时间 ISO8601 带时区。
     本草案列出鉴权与各模块代表性端点；未列出的资源遵循同样的 REST 与包络约定。
+
+    多商户：员工令牌带商户 ID（tid），所有业务接口只读写本商户的数据，其他商户的 ID 与不存在的 ID
+    返回同样的错误。小程序请求带 X-Wx-AppId 头确定商户。平台后台接口在 /api/platform 下，
+    使用独立的平台令牌（见开发文档 §5、§9）。
 servers:
   - url: /api/v1
     description: 管理后台
@@ -19,6 +23,8 @@ tags:
   - name: inventory
   - name: settlement
   - name: wx (顾客小程序)
+  - name: integration (商户第三方配置)
+  - name: platform (平台后台)
 
 security:
   - bearerAuth: []
@@ -37,6 +43,9 @@ paths:
               type: object
               required: [username, password]
               properties:
+                tenant_code:
+                  type: string
+                  description: 商户编码；为空时使用服务端的默认商户（DEFAULT_TENANT_CODE）
                 username: { type: string }
                 password: { type: string }
       responses:
@@ -62,7 +71,18 @@ paths:
                                 id: { type: integer }
                                 name: { type: string }
                                 role: { type: string }
-        '401': { $ref: '#/components/responses/Error' }
+                          current_store_id: { type: integer, description: 令牌所属门店：上次使用的门店，否则第一个 }
+                          tenant: { $ref: '#/components/schemas/TenantInfo' }
+        '401':
+          description: 商户编码、用户名或密码错误（三者返回同一个错误）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Envelope' }
+        '403':
+          description: 商户已停用（code 1004）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Envelope' }
 
   /auth/refresh:
     post:
@@ -75,10 +95,16 @@ paths:
           application/json:
             schema:
               type: object
-              required: [refresh]
-              properties: { refresh: { type: string } }
+              required: [refresh_token]
+              properties: { refresh_token: { type: string } }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403':
+          description: 商户已停用（code 1004）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Envelope' }
 
   /auth/switch-store:
     post:
@@ -408,16 +434,26 @@ paths:
       tags: [wx (顾客小程序)]
       security: []
       summary: 小程序登录(code2session)
+      description: |
+        按 X-Wx-AppId 确定商户，门店必须属于该商户；用该商户的 AppSecret 向微信换取 openid。
+        首次登录自动建档（进入商户最低会员等级）。返回的顾客令牌带 customer_id 与商户 ID。
+        非生产环境可不带 X-Wx-AppId（按门店确定商户），商户未配置小程序时 code 直接当作 openid。
+      parameters: [{ $ref: '#/components/parameters/WxAppId' }]
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [code]
-              properties: { code: { type: string } }
+              required: [code, store_id]
+              properties:
+                code: { type: string, description: wx.login 得到的 code }
+                store_id: { type: integer }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
 
   /wx/service-offerings:
     get:
@@ -425,6 +461,7 @@ paths:
       security: []
       summary: 可在线预约的服务(指定门店)
       parameters:
+        - $ref: '#/components/parameters/WxAppId'
         - in: query
           name: store_id
           required: true
@@ -436,7 +473,9 @@ paths:
     post:
       tags: [wx (顾客小程序)]
       summary: 顾客自助预约
-      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      parameters:
+        - $ref: '#/components/parameters/WxAppId'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -452,18 +491,199 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/Ok' }
 
+  /integrations:
+    get:
+      tags: [integration (商户第三方配置)]
+      summary: 本商户的小程序、公众号、短信配置（需 setting:manage；不返回密钥）
+      parameters: [{ $ref: '#/components/parameters/StoreId' }]
+      responses:
+        '200':
+          description: 固定返回三项，顺序为 wechat_mini、wechat_mp、sms
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/Integration' }
+
+  /integrations/{kind}:
+    put:
+      tags: [integration (商户第三方配置)]
+      summary: 保存一项第三方配置（密钥加密保存，留空则保留原密钥）
+      parameters:
+        - $ref: '#/components/parameters/StoreId'
+        - in: path
+          name: kind
+          required: true
+          schema: { type: string, enum: [wechat_mini, wechat_mp, sms] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [app_id]
+              properties:
+                app_id: { type: string, description: AppID；短信为 AccessKey ID }
+                secret: { type: string, description: AppSecret / AccessKey Secret；留空则保留原值 }
+                extra:
+                  type: object
+                  additionalProperties: { type: string }
+                  description: 短信填 provider（服务商）与 sign（签名）
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400':
+          description: 参数错误，或服务端未配置 TENANT_SECRET_KEY
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Envelope' }
+        '422':
+          description: 小程序 AppID 已被其他商户使用（code 3002）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Envelope' }
+
+  /platform/auth/login:
+    servers: [{ url: /api, description: 平台后台 }]
+    post:
+      tags: [platform (平台后台)]
+      security: []
+      summary: 平台管理员登录（令牌 8 小时有效，无刷新）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string }
+                password: { type: string }
+      responses:
+        '200':
+          description: data = { access, username }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Envelope' }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /platform/tenants:
+    servers: [{ url: /api, description: 平台后台 }]
+    get:
+      tags: [platform (平台后台)]
+      security: [{ platformAuth: [] }]
+      summary: 商户列表
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/TenantView' }
+    post:
+      tags: [platform (平台后台)]
+      security: [{ platformAuth: [] }]
+      summary: 开通商户
+      description: 建好商户、首个门店、商户管理员（super_admin），以及默认会员等级、服务分类、房型和设置。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name, store_name, admin_username, admin_password]
+              properties:
+                code: { type: string, pattern: '^[a-z0-9_-]{2,32}$', description: 商户编码，员工登录时填写 }
+                name: { type: string, maxLength: 64 }
+                store_name: { type: string, maxLength: 64 }
+                admin_username: { type: string, maxLength: 64 }
+                admin_password: { type: string, minLength: 8 }
+                admin_display_name: { type: string, maxLength: 64 }
+      responses:
+        '201': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+        '422':
+          description: 商户编码已存在（code 3002）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Envelope' }
+
+  /platform/tenants/{id}/disable:
+    servers: [{ url: /api, description: 平台后台 }]
+    post:
+      tags: [platform (平台后台)]
+      security: [{ platformAuth: [] }]
+      summary: 停用商户（其员工无法登录，已登录的会话约 1 分钟内失效）
+      parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /platform/tenants/{id}/enable:
+    servers: [{ url: /api, description: 平台后台 }]
+    post:
+      tags: [platform (平台后台)]
+      security: [{ platformAuth: [] }]
+      summary: 启用商户
+      parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /platform/tenants/{id}/reset-password:
+    servers: [{ url: /api, description: 平台后台 }]
+    post:
+      tags: [platform (平台后台)]
+      security: [{ platformAuth: [] }]
+      summary: 重置商户员工密码并解除锁定
+      parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string }
+                password: { type: string, minLength: 8 }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/Error' }
+
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
+      description: 员工令牌，带 uid、tid（商户）、store_id、role
+    platformAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 平台管理员令牌，与员工令牌互不通用
   parameters:
     StoreId:
       in: header
       name: X-Store-Id
       required: true
-      schema: { type: string, description: "门店ID; super_admin 可用 *" }
+      schema: { type: string, description: "门店ID，必须属于当前商户; super_admin 可用 * 表示本商户全部门店" }
+    WxAppId:
+      in: header
+      name: X-Wx-AppId
+      required: false
+      schema: { type: string, description: "小程序 AppID（wx.getAccountInfoSync().miniProgram.appId），确定商户；APP_ENV=prod 时必填" }
     IdempotencyKey:
       in: header
       name: Idempotency-Key
@@ -497,6 +717,30 @@ components:
         message: { type: string }
         data: {}
         trace_id: { type: string }
+    TenantInfo:
+      type: object
+      properties:
+        id: { type: integer }
+        code: { type: string }
+        name: { type: string }
+    TenantView:
+      type: object
+      properties:
+        id: { type: integer }
+        code: { type: string }
+        name: { type: string }
+        status: { type: integer, enum: [1, 2], description: 1 正常 / 2 停用 }
+        created_at: { type: string, format: date-time }
+        store_count: { type: integer }
+        user_count: { type: integer }
+    Integration:
+      type: object
+      properties:
+        kind: { type: string, enum: [wechat_mini, wechat_mp, sms] }
+        app_id: { type: string }
+        secret_set: { type: boolean, description: 是否已保存密钥（密钥本身从不返回） }
+        extra: { type: object, additionalProperties: { type: string } }
+        updated_at: { type: string, format: date-time, nullable: true }
     Pagination:
       type: object
       properties:

@@ -2,6 +2,15 @@
 -- 爪迹 PawPrint 宠物店管理 SaaS — 数据库 Schema (PostgreSQL 15+)
 -- 约定: 金额 BIGINT(分); 时间 timestamptz(UTC); 软删除 deleted_at;
 --       枚举用 varchar + CHECK; 与开发文档 §6 数据模型一一对应。
+--
+-- 本文件是 backend/migrations 里全部结构迁移按顺序合并的结果
+-- （000001 初始结构，000003–000007 后续变更），反映当前的完整结构。
+-- 以迁移文件为准；改结构请新增迁移，再同步本文件。
+--
+-- 多商户：业务表都带 tenant_id（000004），插入必须写明商户（000005），
+-- 并开启行级安全（000006），服务须以非超级用户角色连接
+-- （backend/deploy/app_role.sql）。演示数据见 seed.sql（即迁移 000002，
+-- 须在 000004 之前导入，旧数据会归入默认商户）。
 -- =====================================================================
 SET client_encoding = 'UTF8';
 
@@ -499,3 +508,400 @@ BEGIN
     EXECUTE format('CREATE TRIGGER trg_%s_updated BEFORE UPDATE ON %I FOR EACH ROW EXECUTE FUNCTION set_updated_at();', t, t);
   END LOOP;
 END $$;
+
+-- =====================================================================
+-- 迁移 000003 登录失败锁定
+-- =====================================================================
+ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_login_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ;
+
+-- =====================================================================
+-- 迁移 000004 多商户：商户表、tenant_id、商户内唯一
+-- =====================================================================
+-- Multi-tenant, step 1 (files/多租户改造方案.md §3 and §9).
+--
+-- Adds tenants and puts every existing row in the default tenant (id 1).
+-- tenant_id gets a temporary DEFAULT 1 so that code which does not yet set
+-- it keeps working; a later migration drops the defaults once every insert
+-- sets tenant_id itself.
+
+BEGIN;
+
+CREATE TABLE tenants (
+  id          BIGSERIAL PRIMARY KEY,
+  code        VARCHAR(32) NOT NULL UNIQUE,
+  name        VARCHAR(64) NOT NULL,
+  status      SMALLINT    NOT NULL DEFAULT 1,  -- 1 active / 2 disabled
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at  TIMESTAMPTZ
+);
+
+-- Per-tenant WeChat / SMS settings; secrets are encrypted by the application.
+CREATE TABLE tenant_integrations (
+  tenant_id   BIGINT      NOT NULL REFERENCES tenants(id),
+  kind        VARCHAR(16) NOT NULL,            -- wechat_mini / wechat_mp / sms
+  app_id      VARCHAR(64),
+  secret_enc  BYTEA,
+  extra       JSONB       NOT NULL DEFAULT '{}',
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, kind)
+);
+CREATE UNIQUE INDEX uq_tenant_integrations_app ON tenant_integrations (kind, app_id) WHERE app_id IS NOT NULL;
+
+-- Platform operators: separate from tenant staff (users).
+CREATE TABLE platform_admins (
+  id            BIGSERIAL PRIMARY KEY,
+  username      VARCHAR(64)  NOT NULL UNIQUE,
+  password_hash VARCHAR(255) NOT NULL,
+  status        SMALLINT     NOT NULL DEFAULT 1,
+  created_at    TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+
+INSERT INTO tenants (id, code, name) VALUES (1, 'default', '默认商户');
+SELECT setval('tenants_id_seq', (SELECT max(id) FROM tenants));
+
+ALTER TABLE stores ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE users ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE user_store_roles ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE membership_tiers ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE customers ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE wallet_transactions ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE points_transactions ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE pets ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE pet_health_records ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE pet_weight_records ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE service_categories ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE services ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE service_offerings ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE stations ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE appointments ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE appointment_items ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE room_types ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE boarding_rooms ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE boarding_orders ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE boarding_care_logs ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE product_categories ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE products ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE inventory ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE stock_transactions ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE purchase_orders ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE purchase_order_items ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE settlements ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE settlement_items ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE payments ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE notification_logs ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE print_jobs ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE audit_logs ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+ALTER TABLE system_settings ADD COLUMN tenant_id BIGINT NOT NULL DEFAULT 1 REFERENCES tenants(id);
+
+-- Platform default templates have no tenant; a tenant may override one.
+ALTER TABLE notification_templates ADD COLUMN tenant_id BIGINT REFERENCES tenants(id);
+ALTER TABLE notification_templates DROP CONSTRAINT notification_templates_code_channel_key;
+CREATE UNIQUE INDEX uq_notification_templates_default ON notification_templates (code, channel) WHERE tenant_id IS NULL;
+CREATE UNIQUE INDEX uq_notification_templates_tenant ON notification_templates (tenant_id, code, channel) WHERE tenant_id IS NOT NULL;
+
+-- Unique within a tenant instead of across the whole installation.
+ALTER TABLE stores DROP CONSTRAINT stores_code_key;
+ALTER TABLE stores ADD CONSTRAINT uq_stores_tenant_code UNIQUE (tenant_id, code);
+ALTER TABLE users DROP CONSTRAINT users_username_key;
+ALTER TABLE users ADD CONSTRAINT uq_users_tenant_username UNIQUE (tenant_id, username);
+ALTER TABLE users DROP CONSTRAINT users_phone_key;
+ALTER TABLE users ADD CONSTRAINT uq_users_tenant_phone UNIQUE (tenant_id, phone);
+ALTER TABLE customers DROP CONSTRAINT customers_phone_key;
+ALTER TABLE customers ADD CONSTRAINT uq_customers_tenant_phone UNIQUE (tenant_id, phone);
+ALTER TABLE customers DROP CONSTRAINT customers_wechat_openid_key;
+ALTER TABLE customers ADD CONSTRAINT uq_customers_tenant_wechat_openid UNIQUE (tenant_id, wechat_openid);
+ALTER TABLE membership_tiers DROP CONSTRAINT membership_tiers_code_key;
+ALTER TABLE membership_tiers ADD CONSTRAINT uq_membership_tiers_tenant_code UNIQUE (tenant_id, code);
+ALTER TABLE service_categories DROP CONSTRAINT service_categories_code_key;
+ALTER TABLE service_categories ADD CONSTRAINT uq_service_categories_tenant_code UNIQUE (tenant_id, code);
+ALTER TABLE products DROP CONSTRAINT products_sku_key;
+ALTER TABLE products ADD CONSTRAINT uq_products_tenant_sku UNIQUE (tenant_id, sku);
+ALTER TABLE purchase_orders DROP CONSTRAINT purchase_orders_code_key;
+ALTER TABLE purchase_orders ADD CONSTRAINT uq_purchase_orders_tenant_code UNIQUE (tenant_id, code);
+ALTER TABLE settlements DROP CONSTRAINT settlements_code_key;
+ALTER TABLE settlements ADD CONSTRAINT uq_settlements_tenant_code UNIQUE (tenant_id, code);
+
+-- Tenant-level settings (store_id IS NULL) are unique per tenant.
+CREATE UNIQUE INDEX uq_system_settings_tenant_key ON system_settings (tenant_id, key) WHERE store_id IS NULL;
+
+CREATE INDEX idx_stores_tenant ON stores (tenant_id);
+CREATE INDEX idx_users_tenant ON users (tenant_id);
+CREATE INDEX idx_customers_tenant ON customers (tenant_id);
+CREATE INDEX idx_pets_tenant ON pets (tenant_id);
+CREATE INDEX idx_products_tenant ON products (tenant_id);
+CREATE INDEX idx_services_tenant ON services (tenant_id);
+CREATE INDEX idx_membership_tiers_tenant ON membership_tiers (tenant_id);
+CREATE INDEX idx_service_categories_tenant ON service_categories (tenant_id);
+
+COMMIT;
+
+-- =====================================================================
+-- 迁移 000005 tenant_id 不再有默认值
+-- =====================================================================
+-- Multi-tenant, step 3: every insert now names its tenant, so the temporary
+-- DEFAULT 1 from 000004 goes. An insert that forgets tenant_id now fails
+-- instead of silently landing in the default tenant.
+
+BEGIN;
+
+ALTER TABLE stores ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE users ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE user_store_roles ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE membership_tiers ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE customers ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE wallet_transactions ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE points_transactions ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE pets ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE pet_health_records ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE pet_weight_records ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE service_categories ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE services ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE service_offerings ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE stations ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE appointments ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE appointment_items ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE room_types ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE boarding_rooms ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE boarding_orders ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE boarding_care_logs ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE product_categories ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE products ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE inventory ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE stock_transactions ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE purchase_orders ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE purchase_order_items ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE settlements ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE settlement_items ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE payments ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE notification_logs ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE print_jobs ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE audit_logs ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE system_settings ALTER COLUMN tenant_id DROP DEFAULT;
+
+COMMIT;
+
+-- =====================================================================
+-- 迁移 000006 行级安全
+-- =====================================================================
+-- Multi-tenant, step 5: row-level security (files/多租户改造方案.md §7).
+--
+-- Business tables only show and accept rows of the tenant set on the
+-- connection (app.tenant_id), or every row while app.rls_bypass = 'on' (for
+-- cross-tenant background jobs). With neither set, nothing is visible: a
+-- query that forgets its tenant returns no rows instead of another tenant's.
+-- The application sets both per request (internal/pkg/dbscope).
+--
+-- FORCE makes the policies apply to the tables' owner too. They never apply
+-- to a superuser or a role with BYPASSRLS: the application must connect as an
+-- ordinary role (see backend/deploy/app_role.sql).
+--
+-- Not covered, because they are read before the tenant is known (login,
+-- mini-program AppID) and are filtered in code: tenants, users,
+-- user_store_roles, stores, tenant_integrations, platform_admins, and the
+-- shared roles / permissions.
+
+BEGIN;
+
+ALTER TABLE membership_tiers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE membership_tiers FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON membership_tiers
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE customers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customers FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON customers
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE wallet_transactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE wallet_transactions FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON wallet_transactions
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE points_transactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE points_transactions FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON points_transactions
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE pets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pets FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON pets
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE pet_health_records ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pet_health_records FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON pet_health_records
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE pet_weight_records ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pet_weight_records FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON pet_weight_records
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE service_categories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE service_categories FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON service_categories
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE services ENABLE ROW LEVEL SECURITY;
+ALTER TABLE services FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON services
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE service_offerings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE service_offerings FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON service_offerings
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE stations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE stations FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON stations
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE appointments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE appointments FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON appointments
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE appointment_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE appointment_items FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON appointment_items
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE room_types ENABLE ROW LEVEL SECURITY;
+ALTER TABLE room_types FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON room_types
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE boarding_rooms ENABLE ROW LEVEL SECURITY;
+ALTER TABLE boarding_rooms FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON boarding_rooms
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE boarding_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE boarding_orders FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON boarding_orders
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE boarding_care_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE boarding_care_logs FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON boarding_care_logs
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE product_categories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE product_categories FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON product_categories
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE products ENABLE ROW LEVEL SECURITY;
+ALTER TABLE products FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON products
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE inventory ENABLE ROW LEVEL SECURITY;
+ALTER TABLE inventory FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON inventory
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE stock_transactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE stock_transactions FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON stock_transactions
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE purchase_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE purchase_orders FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON purchase_orders
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE purchase_order_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE purchase_order_items FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON purchase_order_items
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE settlements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE settlements FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON settlements
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE settlement_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE settlement_items FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON settlement_items
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE payments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE payments FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON payments
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE notification_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE notification_logs FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON notification_logs
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE print_jobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE print_jobs FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON print_jobs
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit_logs FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON audit_logs
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+ALTER TABLE system_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE system_settings FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON system_settings
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+-- Platform default templates (tenant_id NULL) are readable by every tenant;
+-- a tenant writes only its own overrides.
+ALTER TABLE notification_templates ENABLE ROW LEVEL SECURITY;
+ALTER TABLE notification_templates FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON notification_templates
+  USING (tenant_id IS NULL OR tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on')
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::bigint OR current_setting('app.rls_bypass', true) = 'on');
+
+COMMIT;
+
+-- =====================================================================
+-- 迁移 000007 只有小程序 AppID 要求全局唯一
+-- =====================================================================
+-- Only a mini-program AppID has to belong to exactly one tenant: the server
+-- finds a mini-program request's tenant by it. Tenants may share an SMS
+-- account or an official account, so those app_ids need not be unique.
+BEGIN;
+DROP INDEX uq_tenant_integrations_app;
+CREATE UNIQUE INDEX uq_tenant_integrations_app ON tenant_integrations (kind, app_id)
+  WHERE app_id IS NOT NULL AND kind = 'wechat_mini';
+COMMIT;

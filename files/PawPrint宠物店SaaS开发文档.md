@@ -18,7 +18,7 @@
 4. **禁止擅自扩大范围**：不得新增本文档未列出的业务模块、不得引入未约定的第三方收费服务、不得把"本期预留不实现"的能力（如真实支付）做成真实调用。
 5. **金额一律以"分"（整数 bigint）存储与计算**，仅在展示层除以 100。禁止用浮点存金额。
 6. **所有时间存储为 UTC（timestamptz）**，展示层按门店时区（默认 `Asia/Shanghai`）转换。
-7. **多门店数据隔离是强约束**：除"超级管理员"外，任何查询/写入都必须带门店维度过滤（见 §5）。任何遗漏门店过滤的接口视为缺陷。
+7. **多商户、多门店数据隔离是强约束**（见 §5）：任何查询/写入都必须带商户条件（`tenant_id`），门店级数据还必须带门店条件（"超级管理员"即商户管理员可跨本商户的门店）。任何遗漏商户或门店过滤的接口视为缺陷；数据库行级安全只是兜底，不能代替代码里的过滤。
 8. **软删除**：核心业务表统一使用 `deleted_at timestamptz NULL` 软删除，不物理删除（审计与财务追溯需要）。
 9. 凡标注 **【P0】** 为首期必交付；**【P1】** 为二期；**【预留】** 为本期只定义接口/表结构、不实现真实逻辑。
 
@@ -43,6 +43,7 @@
 | M9 | 财务流水 | P1 | 结算单、收款方式、对账、日结 |
 | M10 | 系统设置 | P1 | 门店、角色权限、房型价、积分规则、模板、打印机 |
 | M11 | 通知中心 | P0(站内)/P1(短信+公众号) | 触发与发送（见 §10） |
+| M12 | 平台后台 | P0 | 平台运营方开通、停用商户，重置商户员工密码（见 §3.1、§9.2） |
 
 > 注：通知中心的"站内提醒"随 P0 一起做；"短信 + 公众号模板消息"实际发送通道随 P1 交付，但 **P0 阶段必须把触发点与 `notification_logs` 落库**，P1 仅补发送适配器。
 
@@ -139,29 +140,36 @@ admin/
 ## 3. 部署架构与前提（边界写死）
 
 ### 3.1 部署形态
-- **私有化单机部署**：一套安装服务一个商户（含其名下多门店）。**非多商户 SaaS**，因此**无跨商户租户隔离**需求，但**有门店（store）级数据隔离**（§5）。
+- **多商户 SaaS**：一套安装可以服务多个商户（tenant），每个商户名下可有多家门店。商户之间数据完全隔离，商户内部再按门店隔离（§5）。设计与分阶段实施见 `files/多租户改造方案.md`。
+- **兼容单商户私有化部署**：只有一个商户时，员工登录可以不填商户编码，由 `DEFAULT_TENANT_CODE` 指定默认商户（迁移 000004 把升级前的数据都归入编码为 `default` 的默认商户）。
+- 商户由平台运营方在**平台后台**（`/platform`）开通、停用；平台管理员账号用 `backend/cmd/platform-admin` 创建，与商户员工账号完全分开。
 - 通过 `docker-compose up` 拉起：`nginx`、`admin`（静态）、`api`（Go）、`postgres`、`redis`。
+- **数据库账号**：迁移用库的所有者账号执行；服务必须用非超级用户、无 `BYPASSRLS` 的普通角色连接（`backend/deploy/app_role.sql` 创建 `pawprint_app`），否则行级安全不生效，服务启动时会打印警告。
 
 ### 3.2 公网与微信前提（因选择了小程序预约 + 公众号通知，强制要求）
 > 这些是"本地部署"与"线上预约/微信通知"共存的必要条件，开发方据此实现，无需再确认：
 1. 部署服务器须有**公网可访问的域名**并配置 **HTTPS**（微信小程序与公众号回调强制 HTTPS）。
-2. 商户须自备：**微信小程序** AppID/AppSecret、**微信公众号（服务号）** AppID/AppSecret 及模板消息资质、**短信服务**账号（默认阿里云短信，可在设置中切换，接口抽象见 §10.3）。
-3. 上述密钥通过**环境变量/系统设置**注入，**不得硬编码**。
+2. 每个商户自备：**微信小程序** AppID/AppSecret、**微信公众号（服务号）** AppID/AppSecret 及模板消息资质、**短信服务**账号（默认阿里云短信，可在设置中切换，接口抽象见 §10.3）。
+3. 上述密钥由商户在后台"系统设置 → 第三方配置"中填写（接口 `PUT /integrations/{kind}`），按商户用 AES-256-GCM 加密存入 `tenant_integrations`，主密钥来自环境变量 `TENANT_SECRET_KEY`；接口只返回"是否已设置"，从不返回密钥，**不得硬编码**。小程序 AppID 在所有商户间唯一（服务端靠它识别商户），短信和公众号账号可以多个商户共用。
 4. 若商户暂未提供微信/短信资质：系统须可在"仅站内通知 + 仅后台预约"降级模式下正常运行（通过 `system_settings` 开关控制）。
 
 ### 3.3 环境变量（最小集）
 ```
 APP_ENV=prod
 HTTP_PORT=8080
-DB_DSN=postgres://pawprint:***@postgres:5432/pawprint?sslmode=disable
+DB_DSN=postgres://pawprint_app:***@postgres:5432/pawprint?sslmode=disable   # 普通角色，见 §3.1
 REDIS_ADDR=redis:6379
 JWT_ACCESS_SECRET=***   JWT_REFRESH_SECRET=***
 JWT_ACCESS_TTL=2h       JWT_REFRESH_TTL=720h
 DEFAULT_TIMEZONE=Asia/Shanghai
+DEFAULT_TENANT_CODE=default    # 登录不填商户编码时使用的商户；设为 none 则必须填写
+TENANT_SECRET_KEY=***          # 32 字节（base64 或 hex），加密各商户的微信/短信密钥；格式不对拒绝启动
+WECHAT_API_BASE=https://api.weixin.qq.com   # 可选，测试时指向模拟服务
+# 以下为旧的单商户配置：如设置，启动时一次性导入默认商户，之后以后台"第三方配置"为准
 WECHAT_MINI_APPID=...    WECHAT_MINI_SECRET=...
 WECHAT_MP_APPID=...      WECHAT_MP_SECRET=...
 SMS_PROVIDER=aliyun      SMS_ACCESS_KEY=...  SMS_SECRET=...  SMS_SIGN=...
-FEATURE_SMS_ENABLED=false      # 资质就绪后置 true
+FEATURE_SMS_ENABLED=false      # 全局开关；商户还需配置了对应账号才真实发送
 FEATURE_WECHAT_ENABLED=false
 FEATURE_ONLINE_BOOKING_ENABLED=true
 ```
@@ -172,9 +180,11 @@ FEATURE_ONLINE_BOOKING_ENABLED=true
 
 ### 4.1 角色定义（5 种，按门店授权）
 
+> 角色都在商户内部生效：员工账号属于一个商户，只能被授权到本商户的门店。平台管理员不是商户角色，只能使用平台后台（开通/停用商户、重置密码），不能访问商户业务接口。
+
 | 角色 code | 名称 | 范围 | 说明 |
 |-----------|------|------|------|
-| `super_admin` | 超级管理员 | 全商户/全门店 | 唯一可跨门店、管理门店与角色权限、系统设置 |
+| `super_admin` | 商户管理员（界面显示名；原称超级管理员） | 本商户全部门店 | 唯一可跨本商户的门店、管理门店与角色权限、系统设置与第三方配置；开通商户时自动创建 |
 | `store_manager` | 店长 | 被授权的门店 | 本店全部业务 + 本店员工管理 + 查看本店财务 |
 | `front_desk` | 前台 | 被授权的门店 | 预约、寄养办理、宠物档案、会员、收银结算、库存查看 |
 | `staff` | 服务人员 | 被授权的门店 | 美容/兽医/护理：查看自己的排程、填写服务/照护记录、宠物健康记录 |
@@ -204,25 +214,38 @@ FEATURE_ONLINE_BOOKING_ENABLED=true
 | 角色/权限配置 | ✓ | ✗ | ✗ | ✗ | ✗ |
 | 系统设置 | ✓ | ✓(部分:房型价/模板/打印机) | ✗ | ✗ | ✗ |
 
-> 权限以**后端中间件**为准（前端隐藏按钮仅为体验）。`super_admin` 跳过门店过滤；其余角色一律强制注入门店过滤条件。具体权限点全集见 `seed.sql` 的 `permissions` 表。
+> 权限以**后端中间件**为准（前端隐藏按钮仅为体验）。`super_admin` 可跳过门店过滤，但永远不跳过商户过滤；其余角色一律强制注入门店过滤条件。具体权限点全集见 `seed.sql` 的 `permissions` 表。
 
 ---
 
-## 5. 多门店与数据隔离模型
+## 5. 多商户与多门店数据隔离模型
 
-- 顶层实体 `stores`（门店）。除全局基础数据外，**几乎所有业务表都带 `store_id` 外键**。
-- **全局/跨门店共享**的数据：`users`（员工账号本身全局，授权按门店）、`customers`（会员，按商户共享，可在多店消费）、`pets`（宠物，归属会员，跨店共享档案）。
-- **门店私有**的数据：`appointments`、`boarding_*`、`products`、`inventory`、`stock_transactions`、`settlements`、`stations/rooms`、`service_offerings`（门店可对服务定不同价）等。
-- 隔离实现：后端 `store-scope` 中间件从 JWT/请求头 `X-Store-Id` 解析当前门店，校验该用户对该门店有角色授权后，在 repo 层强制追加 `store_id = :currentStoreId`。`super_admin` 可传特殊值 `*` 跨店查询。
-- 会员储值余额/积分：**按商户统一账户**（在任意门店通用），但每笔流水记录发生门店 `store_id` 以便门店维度核算。
+### 5.1 层级与数据归属
+- 顶层实体 `tenants`（商户）→ `stores`（门店）。除角色权限字典（`roles`、`permissions`、`role_permissions`）外，**所有业务表都带 `tenant_id`**，插入必须写明商户（`tenant_id` 无默认值）。
+- **商户内共享**的数据：`users`（员工账号属于一个商户，授权按门店）、`customers`（会员，可在本商户任意门店消费）、`pets`、`membership_tiers`、`service_categories`、`services`、`products`（商品目录）、商户级设置（`system_settings.store_id IS NULL`）、`tenant_integrations`。
+- **门店私有**的数据（同时带 `tenant_id` 与 `store_id`）：`appointments`、`boarding_*`、`room_types`、`inventory`、`stock_transactions`、`purchase_orders`、`settlements`、`stations`、`service_offerings`（门店可对服务定不同价）、门店级设置等。
+- 唯一约束都在商户内：手机号、用户名、SKU、门店编码、单号等用 `(tenant_id, …)` 唯一；同一个顾客在两个商户是两份独立档案（储值、积分、宠物互不相通）。
+- 会员储值余额/积分：**按商户统一账户**（在本商户任意门店通用），但每笔流水记录发生门店 `store_id` 以便门店维度核算。
+- 通知模板：`tenant_id IS NULL` 为平台默认模板，商户可以用自己的模板覆盖。
 
----
+### 5.2 隔离实现（多层）
+1. **令牌**：员工 JWT 带 `tid`（商户）；没有 `tid` 的旧令牌无效。登录时按商户编码 + 用户名在商户内查找账号；商户不存在、用户不存在、密码错误返回同一个错误。
+2. **商户检查**：`TenantScope` 中间件拒绝已停用商户的请求（code 1004，状态在进程内缓存 60 秒）。
+3. **门店检查**：`store-scope` 中间件从请求头 `X-Store-Id` 解析当前门店，校验该用户对该门店有角色授权且门店属于本商户。`super_admin` 可传 `*`，表示本商户的全部门店。
+4. **应用层过滤**：处理函数只从令牌取商户（`authctx.TenantID`），所有 service/repo 方法以 `tenantID` 为第一个参数，每个查询带 `tenant_id = ?`；写入时引用的会员、宠物、商品、工位、笼位等先校验属于本商户。**其他商户的 ID 与不存在的 ID 返回同样的错误**（不泄露存在性）。
+5. **数据库行级安全（兜底）**：业务表开启 `FORCE ROW LEVEL SECURITY`，只能读写连接上 `app.tenant_id` 指定商户的行；没设置时一行都看不到。每个请求占用一条连接并设置商户（`pkg/dbscope`），业务 service 按请求在该连接上创建。跨商户的后台任务必须显式使用 `dbscope.Bypass`。识别商户之前就要读的表（`tenants`、`users`、`user_store_roles`、`stores`、`tenant_integrations`、`platform_admins`）不开 RLS，靠代码过滤。
+6. **小程序**：按请求头 `X-Wx-AppId` 识别商户，请求里的门店必须属于该商户；顾客令牌带商户 ID，只能在本商户的门店使用。
+7. **测试**：`backend/internal/router/isolation_integration_test.go` 用第二个商户逐一调用全部员工接口，确认看不到、改不了默认商户的数据；新增接口未登记到该测试时测试失败。集成测试必须以普通数据库角色运行，RLS 才会生效。
 
 ## 6. 数据模型
 
 ### 6.1 ER 关系（文字描述）
 
 ```
+tenants 1───* stores ; tenants 1───* users ; tenants 1───* tenant_integrations
+（除 roles/permissions/role_permissions 外，所有业务表都带 tenant_id，见 §5）
+platform_admins（平台后台账号，独立于 users）
+
 stores 1───* user_store_roles *───1 users
 users 1───* user_store_roles ; user_store_roles *───1 roles
 roles 1───* role_permissions *───1 permissions
@@ -257,6 +280,8 @@ system_settings(键值，部分 store_id 维度)
 ```
 
 ### 6.2 表定义
+
+> 下文各表的字段定义不再逐一列出 `tenant_id`：除 `roles`、`permissions`、`role_permissions` 外，所有表都有 `tenant_id BIGINT NOT NULL REFERENCES tenants(id)`（`notification_templates.tenant_id` 可为空）。多商户新增的 `tenants`、`tenant_integrations`、`platform_admins` 以及完整结构见 `schema.sql`（迁移 000004–000007）。
 
 > 通用列（除特别说明，所有业务表都含）：`id BIGINT PK（雪花或自增）`、`created_at timestamptz NOT NULL default now()`、`updated_at timestamptz NOT NULL default now()`、`deleted_at timestamptz NULL`。金额列均为 `BIGINT`（单位：分）。完整 DDL 见 `schema.sql`，此处给字段语义与约束。
 
@@ -438,10 +463,10 @@ system_settings(键值，部分 store_id 维度)
 > 每个模块给出：界面对应（设计稿页）、功能点、关键字段、专属规则。通用 CRUD 不再赘述，重点写规则与边界。
 
 ### 7.1 M1 认证与账户【P0】
-- 登录：`username + password`，bcrypt 校验；失败 5 次锁定 10 分钟（Redis 计数）。
+- 登录：`tenant_code`（商户编码，单商户部署可留空）`+ username + password`，bcrypt 校验；失败 5 次锁定 10 分钟。商户已停用时返回 1004。
 - 登录成功返回 access(2h)+refresh(720h) 与"有权门店列表"。前端据此渲染门店切换器。
 - 门店切换：调用 `POST /auth/switch-store`，校验授权后刷新 token 内 `store_id` claim，并更新 `users.last_store_id`。
-- 小程序顾客登录：`code2session` 换取 openid → 匹配/创建 `customers`（`source=2`），绑定手机号（短信验证码或微信手机号授权）。
+- 小程序顾客登录：按 `X-Wx-AppId` 确定商户，用该商户的 AppSecret 调用 `code2session` 换取 openid → 在该商户内匹配/创建 `customers`（`source=2`，进入最低会员等级），绑定手机号（短信验证码或微信手机号授权）。
 
 ### 7.2 M2 经营概览 Dashboard【P0】（设计稿 page3）
 - KPI（当前门店、当日）：今日营业额（= 当日 `settlements.paid_amount` 合计）、今日预约数、在店宠物数（在住寄养 + 当日 arrived/in_progress 的预约宠物去重）、新增会员数。
@@ -499,7 +524,7 @@ system_settings(键值，部分 store_id 维度)
 - 财务只读业务，不可改业务单据，只能在结算维度操作。
 
 ### 7.10 M10 系统设置【P1】
-- 门店管理（super_admin）、员工与授权、角色权限配置（super_admin）、房型与单价、安全库存默认值、会员等级规则、积分规则、通知模板、打印机配置、营业时间、功能开关（feature.*）。
+- 门店管理（super_admin）、员工与授权、角色权限配置（super_admin）、房型与单价、安全库存默认值、会员等级规则、积分规则、通知模板、打印机配置、营业时间、功能开关（feature.*）、第三方配置（小程序 / 公众号 / 短信，商户级，密钥只写不读）。
 
 ---
 
@@ -578,10 +603,11 @@ unpaid(待结算) ──pay──▶ paid(已结算) ──refund──▶ refun
 - 时间一律 ISO8601 带时区。金额字段名以 `_amount`/`_balance` 结尾，单位分（整数）。
 
 ### 9.2 鉴权
-- `POST /auth/login` → `{access, refresh, stores:[{id,name,role}]}`
+- `POST /auth/login`（body：`tenant_code?`、`username`、`password`）→ `{access, refresh, stores:[{id,name,role}], current_store_id, tenant:{id,code,name}}`
 - `POST /auth/refresh`、`POST /auth/switch-store`、`POST /auth/logout`
-- 小程序：`POST /wx/auth/login`(code)、`POST /wx/auth/bind-phone`
-- access token claims：`uid, store_id, role, perms?`（perms 可懒加载）。
+- 小程序：`POST /wx/auth/login`(code, store_id；请求头 `X-Wx-AppId`)、`POST /wx/auth/bind-phone`
+- access token claims：`uid, tid, store_id, role, perms?`（perms 可懒加载；`tid` 为商户）。
+- 平台后台：`/api/platform/auth/login`、`/api/platform/tenants`（列表/开通）、`/api/platform/tenants/{id}/disable|enable|reset-password`。平台令牌使用独立的密钥与受众，与员工令牌互不通用。
 
 ### 9.3 主要资源端点（概览，细节见 openapi）
 `/auth/* /stores /users /roles /permissions`
@@ -591,7 +617,7 @@ unpaid(待结算) ──pay──▶ paid(已结算) ──refund──▶ refun
 `/products /inventory /stock-transactions /purchase-orders`
 `/settlements /settlements/{id}/pay /refund /payments`
 `/dashboard/summary /analytics/*`
-`/notifications /notification-templates /print-jobs /settings /audit-logs`
+`/notifications /notification-templates /print-jobs /settings /integrations /audit-logs`
 小程序前缀 `/wx/*`：`/wx/stores /wx/service-offerings /wx/appointments(我的) /wx/profile`。
 
 ---
@@ -609,7 +635,7 @@ unpaid(待结算) ──pay──▶ paid(已结算) ──refund──▶ refun
 
 ### 10.2 发送流程
 - 触发 → 写 `notification_logs(status=pending, scheduled_at)` → 异步 worker 取出 → 按 `FEATURE_SMS_ENABLED/FEATURE_WECHAT_ENABLED` 决定是否真实发送 → 更新 status(sent/failed)+重试（最多3次，指数退避）。
-- 渠道未启用时：inapp 始终生效；sms/wechat_mp 记 `status=skipped`。
+- 渠道未启用时：inapp 始终生效；sms/wechat_mp 需全局开关打开**且**该商户在第三方配置中配好了对应账号，否则记 `status=skipped`。
 
 ### 10.3 通道适配器接口（Go）
 ```go
@@ -648,7 +674,7 @@ type PaymentGateway interface {
 ## 13. 顾客端（微信小程序）规格【P0】
 - 页面：门店选择、服务列表、预约下单、我的预约（列表/详情/取消）、我的会员（等级/储值/积分）、消费记录、我的宠物、消息（模板消息落地页）。
 - 仅消费**已确认开放在线预约**的 service_offerings；时段由后端按工位空闲计算返回。
-- 登录与绑定见 §7.1。所有接口走 `/wx/*`，鉴权用顾客维度 JWT（claims: `customer_id`）。
+- 登录与绑定见 §7.1。所有接口走 `/wx/*`，请求头带 `X-Wx-AppId`（`wx.getAccountInfoSync().miniProgram.appId`）确定商户，`APP_ENV=prod` 时必填；鉴权用顾客维度 JWT（claims: `customer_id`、`tid`）。每个商户使用自己的小程序。
 - 不含支付与商城。
 
 ---
@@ -693,6 +719,7 @@ type PaymentGateway interface {
 | 1001 | 401 | 未认证/Token 失效 |
 | 1002 | 403 | 无权限 |
 | 1003 | 403 | 跨门店访问被拒 |
+| 1004 | 403 | TENANT_DISABLED 商户已停用 |
 | 2001 | 400 | 参数校验失败 |
 | 2002 | 404 | 资源不存在 |
 | 3001 | 409 | 状态机非法迁移 |
