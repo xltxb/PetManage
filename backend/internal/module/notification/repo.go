@@ -1,6 +1,7 @@
 package notification
 
 import (
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -18,9 +19,14 @@ type Repository interface {
 	// FindPendingLogs is a cross-tenant background query; every returned log
 	// carries its own TenantID and must be processed under that tenant.
 	FindPendingLogs(limit int) ([]NotificationLog, error)
-	// FindVaccineDue is a cross-tenant background query; every returned row
-	// carries the TenantID of its pet.
-	FindVaccineDue(now time.Time, days int) ([]VaccineDuePet, error)
+	// FindVaccineDue is a cross-tenant background query: vaccine records
+	// due from today (in loc) within each store's pet.vaccine_remind_days,
+	// not yet reminded. Every row carries the TenantID of its pet.
+	FindVaccineDue(now time.Time, loc *time.Location, limit int) ([]VaccineDuePet, error)
+	// FindVisitsDue is a cross-tenant background query: pending
+	// appointments starting within each store's
+	// appointment.visit_reminder_hours, not yet reminded.
+	FindVisitsDue(now time.Time, limit int) ([]VisitDue, error)
 }
 
 type repo struct {
@@ -37,16 +43,15 @@ func (r *repo) CreateLog(log *NotificationLog) error {
 }
 
 func (r *repo) FindTemplate(tenantID int64, code, channel string) (*NotificationTemplate, error) {
-	var t NotificationTemplate
+	// Find, not First: a missing template is normal (the platform has none
+	// for some code/channel pairs) and must not be logged as an error.
+	var found []NotificationTemplate
 	err := r.db.Where("code = ? AND channel = ? AND status = 1 AND (tenant_id = ? OR tenant_id IS NULL)", code, channel, tenantID).
-		Order("tenant_id NULLS LAST").First(&t).Error
-	if err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return nil, nil
-		}
+		Order("tenant_id NULLS LAST").Limit(1).Find(&found).Error
+	if err != nil || len(found) == 0 {
 		return nil, err
 	}
-	return &t, nil
+	return &found[0], nil
 }
 
 func (r *repo) CustomerExists(tenantID, customerID int64) (bool, error) {
@@ -64,13 +69,59 @@ func (r *repo) FindPendingLogs(limit int) ([]NotificationLog, error) {
 	return logs, err
 }
 
-func (r *repo) FindVaccineDue(now time.Time, days int) ([]VaccineDuePet, error) {
+// settingInt reads an integer setting of a store, else of its tenant,
+// else def. tenant and store are SQL expressions of the outer query.
+func settingInt(tenant, store, key string, def int) string {
+	one := func(scope string) string {
+		return `(SELECT CASE WHEN (ss.value #>> '{}') ~ '^[0-9]{1,4}$' THEN (ss.value #>> '{}')::int END
+			FROM system_settings ss WHERE ss.tenant_id = ` + tenant + ` AND ` + scope + ` AND ss.key = '` + key + `' LIMIT 1)`
+	}
+	return fmt.Sprintf("COALESCE(%s, %s, %d)", one("ss.store_id = "+store), one("ss.store_id IS NULL"), def)
+}
+
+// notReminded: no log of the template for the customer carries this id.
+func notReminded(template, payloadKey, idExpr, tenant, customer string) string {
+	return `NOT EXISTS (SELECT 1 FROM notification_logs nl
+		WHERE nl.tenant_id = ` + tenant + ` AND nl.customer_id = ` + customer + `
+			AND nl.template_code = '` + template + `' AND nl.payload->>'` + payloadKey + `' = (` + idExpr + `)::text)`
+}
+
+func (r *repo) FindVaccineDue(now time.Time, loc *time.Location, limit int) ([]VaccineDuePet, error) {
+	local := now.In(loc)
+	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC).Format("2006-01-02")
 	var rows []VaccineDuePet
-	err := r.db.Table("pet_health_records phr").
-		Select("p.tenant_id, p.store_id, p.customer_id, p.id AS pet_id, p.name AS pet_name, phr.next_due_at AS due_at").
-		Joins("JOIN pets p ON p.id = phr.pet_id AND p.tenant_id = phr.tenant_id AND p.deleted_at IS NULL").
-		Where("phr.type = ? AND phr.next_due_at >= ? AND phr.next_due_at < ?", "vaccine", now, now.AddDate(0, 0, days)).
-		Order("p.tenant_id, phr.id").
-		Scan(&rows).Error
+	err := r.db.Raw(`SELECT x.* FROM (
+			SELECT phr.tenant_id, COALESCE(c.register_store_id,
+					(SELECT min(st.id) FROM stores st WHERE st.tenant_id = phr.tenant_id)) AS store_id,
+				p.customer_id, p.id AS pet_id, p.name AS pet_name,
+				phr.id AS record_id, phr.title AS vaccine, phr.next_due_at AS due_at
+			FROM pet_health_records phr
+			JOIN pets p ON p.id = phr.pet_id AND p.tenant_id = phr.tenant_id AND p.deleted_at IS NULL AND p.status = 1
+			JOIN customers c ON c.id = p.customer_id AND c.tenant_id = p.tenant_id AND c.deleted_at IS NULL
+			JOIN tenants t ON t.id = phr.tenant_id AND t.status = 1 AND t.deleted_at IS NULL
+			WHERE phr.type = 'vaccine' AND phr.next_due_at >= ?::date
+				AND `+notReminded("vaccine_due", "health_record_id", "phr.id", "phr.tenant_id", "p.customer_id")+`
+		) x
+		WHERE x.store_id IS NOT NULL
+			AND x.due_at < ?::date + `+settingInt("x.tenant_id", "x.store_id", "pet.vaccine_remind_days", 7)+`
+		ORDER BY x.tenant_id, x.record_id LIMIT ?`, today, today, limit).Scan(&rows).Error
+	return rows, err
+}
+
+func (r *repo) FindVisitsDue(now time.Time, limit int) ([]VisitDue, error) {
+	var rows []VisitDue
+	err := r.db.Raw(`SELECT a.tenant_id, a.store_id, a.customer_id, a.id AS appointment_id, a.scheduled_start,
+			COALESCE(p.name, '') AS pet_name, s.name AS store_name,
+			COALESCE((SELECT string_agg(ai.service_name, '、' ORDER BY ai.id) FROM appointment_items ai
+				WHERE ai.tenant_id = a.tenant_id AND ai.appointment_id = a.id), '') AS service_name
+		FROM appointments a
+		JOIN customers c ON c.id = a.customer_id AND c.tenant_id = a.tenant_id AND c.deleted_at IS NULL
+		JOIN stores s ON s.id = a.store_id AND s.tenant_id = a.tenant_id AND s.deleted_at IS NULL
+		JOIN tenants t ON t.id = a.tenant_id AND t.status = 1 AND t.deleted_at IS NULL
+		LEFT JOIN pets p ON p.id = a.pet_id AND p.tenant_id = a.tenant_id
+		WHERE a.status = 'pending' AND a.deleted_at IS NULL AND a.scheduled_start > ?
+			AND a.scheduled_start <= ?::timestamptz + make_interval(hours => `+settingInt("a.tenant_id", "a.store_id", "appointment.visit_reminder_hours", 24)+`)
+			AND `+notReminded("visit_reminder", "appointment_id", "a.id", "a.tenant_id", "a.customer_id")+`
+		ORDER BY a.scheduled_start, a.id LIMIT ?`, now, now, limit).Scan(&rows).Error
 	return rows, err
 }

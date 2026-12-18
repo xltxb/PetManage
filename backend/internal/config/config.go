@@ -34,7 +34,10 @@ type Config struct {
 	EnvSMSProvider, EnvSMSAccessKey         string
 	EnvSMSSecret, EnvSMSSign                string
 
-	FeatureSMSEnabled    bool
+	FeatureSMSEnabled bool
+	// SchedulerEnabled runs the reminder jobs in this process
+	// (SCHEDULER_ENABLED, default true).
+	SchedulerEnabled     bool
 	FeatureWechatEnabled bool
 	FeatureOnlineBooking bool
 }
@@ -87,6 +90,7 @@ func Load(configPath string) (*Config, error) {
 		FeatureSMSEnabled:    getEnvBool("FEATURE_SMS_ENABLED", false),
 		FeatureWechatEnabled: getEnvBool("FEATURE_WECHAT_ENABLED", false),
 		FeatureOnlineBooking: getEnvBool("FEATURE_ONLINE_BOOKING_ENABLED", true),
+		SchedulerEnabled:     getEnvBool("SCHEDULER_ENABLED", true),
 	}
 
 	// Parse TTLs

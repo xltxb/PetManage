@@ -94,6 +94,8 @@ JWT_REFRESH_SECRET=change-me-refresh-secret
 JWT_ACCESS_TTL=2h
 JWT_REFRESH_TTL=720h
 DEFAULT_TIMEZONE=Asia/Shanghai
+# 到店提醒、疫苗到期定时扫描（每 10 分钟）；多台服务器都开着也只有一台在扫
+SCHEDULER_ENABLED=true
 # 登录时没填商户编码就用这个商户；不设置时为迁移 000004 建的 default，设为 none 则必须填写
 DEFAULT_TENANT_CODE=default
 # 加密各商户微信、短信密钥的主密钥：32 字节，base64 或 hex，例如 openssl rand -base64 32 生成

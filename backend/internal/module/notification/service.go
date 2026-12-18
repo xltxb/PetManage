@@ -3,6 +3,8 @@ package notification
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +17,7 @@ type Service struct {
 	smsEnabled bool
 	wxEnabled  bool
 	channels   ChannelConfig
+	loc        *time.Location
 }
 
 // ChannelConfig tells whether a tenant has set up a channel's account
@@ -116,16 +119,41 @@ func (s *Service) Send(req SendRequest) error {
 	return nil
 }
 
-// ScanVaccineDue is a background job over all tenants. Each due record is
-// sent under its own tenant (log tenant_id and template lookup), so tenants
-// are never mixed.
-func (s *Service) ScanVaccineDue(now time.Time, days int) (int, error) {
-	rows, err := s.repo.FindVaccineDue(now, days)
+// scanBatch bounds one scan; what is left is sent on the next run.
+const scanBatch = 500
+
+// reminderChannels: reminders go by SMS and the official account (each
+// skipped while its channel is off); the mini-program lists them either way.
+var reminderChannels = []string{ChannelSMS, ChannelWechatMp}
+
+// SetLocation sets the stores' time zone, for reminder dates and times.
+func (s *Service) SetLocation(loc *time.Location) {
+	s.loc = loc
+}
+
+func (s *Service) location() *time.Location {
+	if s.loc != nil {
+		return s.loc
+	}
+	if loc, err := time.LoadLocation("Asia/Shanghai"); err == nil {
+		return loc
+	}
+	return time.FixedZone("CST", 8*3600)
+}
+
+var weekdays = []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+
+// ScanVaccineDue is a background job over all tenants: it reminds once of
+// each vaccine record coming due within its store's pet.vaccine_remind_days.
+// Each reminder is sent under its record's own tenant, so tenants are never
+// mixed. It returns how many records it reminded of.
+func (s *Service) ScanVaccineDue(now time.Time) (int, error) {
+	rows, err := s.repo.FindVaccineDue(now, s.location(), scanBatch)
 	if err != nil {
 		return 0, apperr.Internal(err)
 	}
 	for _, row := range rows {
-		for _, channel := range []string{ChannelSMS, ChannelWechatMp} {
+		for _, channel := range reminderChannels {
 			if err := s.Send(SendRequest{
 				TenantID:     row.TenantID,
 				StoreID:      row.StoreID,
@@ -144,9 +172,49 @@ func (s *Service) ScanVaccineDue(now time.Time, days int) (int, error) {
 func vaccineDuePayload(row VaccineDuePet) map[string]string {
 	dueAt := row.DueAt.Format("2006-01-02")
 	return map[string]string{
-		"petName": row.PetName,
-		"dueAt":   dueAt,
-		"dueDate": dueAt,
+		"health_record_id": strconv.FormatInt(row.RecordID, 10),
+		"pet_id":           strconv.FormatInt(row.PetID, 10),
+		"petName":          row.PetName,
+		"vaccineName":      row.Vaccine,
+		"dueAt":            dueAt,
+		"dueDate":          dueAt,
+	}
+}
+
+// ScanVisitReminders is a background job over all tenants: it reminds once
+// of each pending appointment starting within its store's
+// appointment.visit_reminder_hours. It returns how many it reminded of.
+func (s *Service) ScanVisitReminders(now time.Time) (int, error) {
+	rows, err := s.repo.FindVisitsDue(now, scanBatch)
+	if err != nil {
+		return 0, apperr.Internal(err)
+	}
+	for _, row := range rows {
+		for _, channel := range reminderChannels {
+			if err := s.Send(SendRequest{
+				TenantID:     row.TenantID,
+				StoreID:      row.StoreID,
+				CustomerID:   row.CustomerID,
+				TemplateCode: "visit_reminder",
+				Channel:      channel,
+				Payload:      s.visitPayload(row),
+			}); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return len(rows), nil
+}
+
+func (s *Service) visitPayload(row VisitDue) map[string]string {
+	t := row.ScheduledStart.In(s.location())
+	return map[string]string{
+		"appointment_id": strconv.FormatInt(row.AppointmentID, 10),
+		"start_at":       row.ScheduledStart.UTC().Format(time.RFC3339),
+		"petName":        row.PetName,
+		"storeName":      row.StoreName,
+		"serviceName":    row.ServiceName,
+		"time":           fmt.Sprintf("%d月%d日 %s %s", t.Month(), t.Day(), weekdays[t.Weekday()], t.Format("15:04")),
 	}
 }
 

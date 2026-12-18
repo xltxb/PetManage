@@ -2,6 +2,7 @@ package notification
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ type mockRepo struct {
 	// customers maps customer ID to its tenant.
 	customers map[int64]int64
 	duePets   []VaccineDuePet
+	visits    []VisitDue
 	nextID    int64
 	// templateTenants records the tenant of every FindTemplate call.
 	templateTenants []int64
@@ -54,8 +56,12 @@ func (m *mockRepo) CustomerExists(tenantID, customerID int64) (bool, error) {
 	return ok && owner == tenantID, nil
 }
 func (m *mockRepo) FindPendingLogs(limit int) ([]NotificationLog, error) { return nil, nil }
-func (m *mockRepo) FindVaccineDue(now time.Time, days int) ([]VaccineDuePet, error) {
+func (m *mockRepo) FindVaccineDue(now time.Time, loc *time.Location, limit int) ([]VaccineDuePet, error) {
 	return m.duePets, nil
+}
+
+func (m *mockRepo) FindVisitsDue(now time.Time, limit int) ([]VisitDue, error) {
+	return m.visits, nil
 }
 
 func TestSendInApp(t *testing.T) {
@@ -148,7 +154,7 @@ func TestScanVaccineDueKeepsEachRecordsTenant(t *testing.T) {
 	}
 	svc := NewService(repo)
 
-	count, err := svc.ScanVaccineDue(time.Now().UTC(), 7)
+	count, err := svc.ScanVaccineDue(time.Now().UTC())
 	if err != nil {
 		t.Fatalf("ScanVaccineDue error = %v", err)
 	}
@@ -203,7 +209,7 @@ func TestScanVaccineDueCreatesSkippedSMSWhenDisabled(t *testing.T) {
 	svc := NewService(repo)
 	svc.SetFeatureFlags(false, false)
 
-	count, err := svc.ScanVaccineDue(time.Now().UTC(), 7)
+	count, err := svc.ScanVaccineDue(time.Now().UTC())
 	if err != nil {
 		t.Fatalf("ScanVaccineDue error = %v", err)
 	}
@@ -246,7 +252,7 @@ func TestScanVaccineDueSendsWechatWhenEnabled(t *testing.T) {
 	svc := NewService(repo)
 	svc.SetFeatureFlags(false, true)
 
-	count, err := svc.ScanVaccineDue(time.Now().UTC(), 7)
+	count, err := svc.ScanVaccineDue(time.Now().UTC())
 	if err != nil {
 		t.Fatalf("ScanVaccineDue error = %v", err)
 	}
@@ -312,5 +318,42 @@ func TestChannelNeedsTenantsOwnAccount(t *testing.T) {
 	_ = svc.Send(SendRequest{TenantID: 1, TemplateCode: "x", Channel: ChannelSMS})
 	if got := repo.logs[len(repo.logs)-1].Status; got != StatusSkipped {
 		t.Fatalf("SMS with the feature flag off: %q, want skipped", got)
+	}
+}
+
+func TestScanVisitRemindersSendsEachOnBothChannels(t *testing.T) {
+	repo := newMockRepo()
+	repo.customers[300] = 2
+	start := time.Date(2031, 3, 5, 2, 0, 0, 0, time.UTC) // 10:00 in Beijing, a Wednesday
+	repo.visits = []VisitDue{
+		{TenantID: 1, StoreID: 1, CustomerID: 100, AppointmentID: 9, ScheduledStart: start,
+			PetName: "布丁", StoreName: "旗舰店", ServiceName: "洗护"},
+		{TenantID: 2, StoreID: 5, CustomerID: 300, AppointmentID: 10, ScheduledStart: start},
+	}
+	svc := NewService(repo)
+
+	count, err := svc.ScanVisitReminders(time.Now())
+	if err != nil || count != 2 || len(repo.logs) != 4 {
+		t.Fatalf("count %d, logs %d, err %v", count, len(repo.logs), err)
+	}
+	first := repo.logs[0]
+	if first.TemplateCode != "visit_reminder" || first.TenantID != 1 || first.Channel != ChannelSMS || repo.logs[1].Channel != ChannelWechatMp {
+		t.Fatalf("first logs: %+v %+v", first, repo.logs[1])
+	}
+	for _, want := range []string{`"appointment_id":"9"`, `"time":"3月5日 周三 10:00"`, `"petName":"布丁"`, `"storeName":"旗舰店"`} {
+		if !strings.Contains(first.Payload, want) {
+			t.Errorf("payload %s lacks %s", first.Payload, want)
+		}
+	}
+	if repo.logs[2].TenantID != 2 {
+		t.Fatalf("second reminder under tenant %d", repo.logs[2].TenantID)
+	}
+}
+
+func TestVaccinePayloadNamesTheRecord(t *testing.T) {
+	p := vaccineDuePayload(VaccineDuePet{RecordID: 42, PetID: 7, PetName: "豆豆", Vaccine: "狂犬疫苗",
+		DueAt: time.Date(2031, 4, 1, 0, 0, 0, 0, time.UTC)})
+	if p["health_record_id"] != "42" || p["vaccineName"] != "狂犬疫苗" || p["dueDate"] != "2031-04-01" {
+		t.Fatalf("payload %v", p)
 	}
 }
