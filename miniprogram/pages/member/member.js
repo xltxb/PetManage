@@ -3,9 +3,10 @@ const { refreshBadge } = require('../../utils/badge')
 const { money, discountLabel, tierProgress } = require('../../utils/format')
 const { pickedStore } = require('../../utils/store')
 const { errorText, toast } = require('../../utils/ui')
+const subscribe = require('../../utils/subscribe')
 
 Page({
-  data: { loading: true, error: '', noStore: false, me: null, card: null, binding: false },
+  data: { loading: true, error: '', noStore: false, me: null, card: null, binding: false, canRemindVaccine: false },
 
   onShow() {
     refreshBadge()
@@ -24,7 +25,8 @@ Page({
     }
     this.setData({ loading: !this.data.me, error: '', noStore: false })
     try {
-      const me = await api.me(store.id)
+      const [me] = await Promise.all([api.me(store.id), subscribe.loadTemplates(store.id)])
+      this.setData({ canRemindVaccine: subscribe.hasTemplate(store.id, 'vaccine_due') })
       this.setData({
         me,
         loading: false,
@@ -61,6 +63,14 @@ Page({
     } finally {
       this.setData({ binding: false })
     }
+  },
+
+  // One more vaccine reminder by WeChat (each "allow" covers one message).
+  async remindVaccine() {
+    const store = pickedStore()
+    if (!store) return
+    const n = await subscribe.request(store.id, ['vaccine_due'])
+    toast(n ? '已开启，疫苗到期前会通过微信提醒你' : '未开启微信提醒，到期提醒仍会出现在消息里')
   },
 
   open(e) {

@@ -34,6 +34,14 @@ function fakeWx(routes) {
     showToast: ({ title }) => log.toasts.push(title),
     showModal: (opts) => { log.modals.push(opts); setImmediate(() => opts.success({ confirm: wx.modalAnswer })) },
     setNavigationBarTitle: () => {},
+    // Answers each template with wx.subscribeAnswer[id] (default "reject").
+    subscribeAnswer: {},
+    requestSubscribeMessage: (opts) => {
+      log.subscribePrompts = (log.subscribePrompts || []).concat([opts.tmplIds])
+      const res = {}
+      opts.tmplIds.forEach((id) => { res[id] = wx.subscribeAnswer[id] || 'reject' })
+      setImmediate(() => opts.success(res))
+    },
     setTabBarBadge: ({ index, text }) => { log.badge = { index, text } },
     removeTabBarBadge: ({ index }) => { log.badge = { index, text: '' } },
     stopPullDownRefresh: () => {},

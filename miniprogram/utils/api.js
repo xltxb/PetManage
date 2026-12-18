@@ -184,6 +184,17 @@ function createApi(options) {
       return authed('POST', '/wx/messages/read', {}, storeId)
     },
 
+    // The merchant's subscribe-message template IDs: { code: templateId }
+    // for appointment_confirmed, visit_reminder and vaccine_due when set up.
+    subscribeTemplates(storeId) {
+      return send('GET', '/wx/subscribe-templates', { query: { store_id: storeId } })
+    },
+
+    // Record the template IDs wx.requestSubscribeMessage answered "accept" for.
+    subscribe(storeId, accepted) {
+      return authed('POST', '/wx/subscriptions', { data: { store_id: storeId, accepted } }, storeId)
+    },
+
     // The customer's membership card: tier, next tier, stored value, points.
     me(storeId) {
       return authed('GET', '/wx/me', {}, storeId)
@@ -250,6 +261,8 @@ module.exports = {
   messages: (...a) => instance().messages(...a),
   unreadMessages: (...a) => instance().unreadMessages(...a),
   readMessages: (...a) => instance().readMessages(...a),
+  subscribeTemplates: (...a) => instance().subscribeTemplates(...a),
+  subscribe: (...a) => instance().subscribe(...a),
   ledger: (...a) => instance().ledger(...a),
   orders: (...a) => instance().orders(...a),
   createAppointment: (...a) => instance().createAppointment(...a),
