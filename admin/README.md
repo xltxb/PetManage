@@ -39,6 +39,7 @@ npm run dev
 ```bash
 npm run build          # 类型检查（tsc -b）并打包到 dist/
 npm run preview        # 本地预览打包结果
+npm run test:unit      # lib/ 和 views/ 下的单元测试（node --test，*.test.ts）
 npm run test:p0-admin  # 页面关键字段的源码检查
 ```
 
@@ -48,11 +49,19 @@ npm run test:p0-admin  # 页面关键字段的源码检查
 src/
   main.tsx              入口
   router.tsx            路由表与登录守卫
-  api/client.ts         axios 实例
+  api/client.ts         员工端 axios 实例
+  api/platform.ts       平台后台的 axios 实例和登录状态（独立 token，不带门店头，不刷新）
   stores/auth.ts        认证状态（Zustand）
   lib/http.ts           金额格式化、错误信息、幂等键等公共函数
-  layouts/AppShell.tsx  侧边栏 + 顶栏布局
-  components/           共用组件（ui.tsx、PawMark.tsx）
   lib/storeTime.ts      门店时区（北京时间）的日期时间处理
+  lib/tenant.ts         商户编码、角色名、第三方集成配置和平台后台表单的校验
+  lib/staff.ts          门店与员工页面的权限判断、表单校验和请求体
+  layouts/AppShell.tsx  侧边栏 + 顶栏布局
+  components/           共用组件（ui.tsx、pickers.tsx 顾客/宠物/房型/商品选择器、PawMark.tsx）
   views/<模块>/         各业务页面（.tsx）及其样式（.module.css）
 ```
+
+页面（`src/router.tsx`）：
+
+- 员工端：登录（`/login`，填写商户编码，单商户部署可留空）、仪表盘、预约、寄养、宠物、会员、库存、结算、门店与员工（`/staff`，商户管理员和店长可见，门店管理仅商户管理员）、数据分析、设置（含微信小程序、公众号、短信集成配置）
+- 平台后台：`/platform/login` 和 `/platform`，用于开通、停用商户和重置商户账号密码，账号由后端 `cmd/platform-admin` 创建
