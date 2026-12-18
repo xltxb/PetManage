@@ -534,11 +534,41 @@ paths:
           description: '{ name, phone, tier { name, discount_rate, min_total_spend }, next_tier, wallet_balance, points_balance, total_spend }'
         '401': { $ref: '#/components/responses/Error' }
 
+  /wx/me/phone:
+    post:
+      tags: [wx (顾客小程序)]
+      summary: 绑定手机号（同号的到店会员则合并）
+      description: |
+        code 来自 `<button open-type="getPhoneNumber">`，后端用商户自己的 AppID/AppSecret 取 access_token（stable_token）后调用 getuserphonenumber 换手机号；
+        非生产环境、商户未配置小程序时 code 直接当作手机号。
+        - 本商户没有这个手机号的会员：写到当前账户上。
+        - 有、且未绑定其他微信：当前小程序账户并入该会员（宠物、预约、寄养、结算、储值和积分记录、通知记录归入会员；储值、积分、累计消费相加；等级取较高者），会员绑定到当前微信，原账户注销。返回会员的新令牌，旧令牌随后返回 401。
+        - 该会员已绑定其他微信：422。已绑定过真实手机号：400。
+      parameters:
+        - $ref: '#/components/parameters/WxAppId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [store_id, code]
+              properties:
+                store_id: { type: integer }
+                code: { type: string }
+      responses:
+        '200':
+          description: '{ customer_id, token, merged, phone(打码) }'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
   /wx/wallet-transactions:
     get:
       tags: [wx (顾客小程序)]
       summary: 储值明细（新的在前，分页）
-      description: type 为 recharge/consume/refund/adjust，amount 有符号。不返回店内备注。
+      description: type 为 recharge/consume/refund/adjust，合并账户时的标记行为 merge（amount 为 0，balance_after 为合并后余额）；amount 有符号。不返回店内备注。
       parameters:
         - $ref: '#/components/parameters/WxAppId'
         - { in: query, name: page, schema: { type: integer, default: 1 } }

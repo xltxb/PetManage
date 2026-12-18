@@ -60,6 +60,12 @@ node --test miniprogram/utils/api.test.js miniprogram/utils/format.test.js minip
 - `utils/format.test.js`：金额、北京时间日期、状态和宠物表单校验。
 - `test/pages.test.js`：`test/harness.js` 模拟 `Page()`、`setData`、本地存储、网络请求和跳转，在 Node 里跑页面逻辑（选门店、加宠物、选时间、约满提示、取消预约等）；`test/member.test.js` 覆盖会员卡、明细分页和消费记录。WXML 和样式要在微信开发者工具里看效果。
 
-## 已知限制
+## 绑定手机号与会员合并
 
-小程序登录按 openid 建档，和到店登记的会员（按手机号）是两条记录：到店充值的老会员第一次用小程序时看到的是一张新卡。绑定手机号、合并会员还没有做。
+会员页没有手机号时显示"微信手机号一键绑定"（`<button open-type="getPhoneNumber">`）。后端用这个 code 向微信换手机号：
+
+- 本商户没有这个手机号的会员：手机号写到当前账户。
+- 有同号的到店会员：小程序账户并入该会员，宠物、预约、消费记录、储值和积分都合并，之后这个微信登录就是该会员。`api.bindPhone` 会换上会员的新令牌。
+- 同号会员已绑定其他微信：提示"该手机号已绑定其他微信，请到店处理"。
+
+小程序后台需开通"手机号快速验证"能力（微信按次收费）。

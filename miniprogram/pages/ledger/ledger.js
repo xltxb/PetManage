@@ -37,7 +37,8 @@ Page({
         label: ledgerLabel(kind, row.type),
         store: row.store_name,
         when: dateMinute(row.created_at),
-        amount: points ? signedPoints(row.amount) : signedMoney(row.amount),
+        // A merge line moves no money; it marks where two accounts joined.
+        amount: row.type === 'merge' ? '' : points ? signedPoints(row.amount) : signedMoney(row.amount),
         plus: row.amount >= 0,
         balance: points ? `${row.balance_after}` : money(row.balance_after),
       }),

@@ -1,6 +1,8 @@
 package wx
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -157,7 +159,20 @@ func (s *Service) customerStoreTenant(appID string, who CustomerIdentity, storeI
 	if tenantID != who.TenantID {
 		return 0, errStoreNotFound()
 	}
-	return tenantID, nil
+	return tenantID, s.liveCustomer(tenantID, who)
+}
+
+// liveCustomer refuses a token whose customer is gone, such as a
+// mini-program account merged into a member: the mini-program then logs in
+// again and gets the member.
+func (s *Service) liveCustomer(tenantID int64, who CustomerIdentity) error {
+	if _, err := s.repo.FindCustomer(tenantID, who.CustomerID); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return apperr.Unauthorized("登录已失效，请重新进入")
+		}
+		return apperr.Internal(err)
+	}
+	return nil
 }
 
 // openID exchanges the login code with WeChat using the tenant's own
@@ -370,10 +385,11 @@ func numericSetting(value interface{}) (float64, bool) {
 	}
 }
 
-func wxPhone(code string) string {
-	phone := "wx" + code
-	if len(phone) > 20 {
-		return phone[:20]
-	}
-	return phone
+// wxPhone is the placeholder phone of a customer who signed up in the
+// mini-program, until they bind a real one: "wx" and 18 hex digits of the
+// openid's SHA-256. (customers.phone is unique per tenant and 20 long; a
+// cut-off openid could repeat, a hash in practice does not.)
+func wxPhone(openID string) string {
+	sum := sha256.Sum256([]byte(openID))
+	return "wx" + hex.EncodeToString(sum[:])[:18]
 }

@@ -24,6 +24,14 @@
       <view wx:else class="vip-sub" style="margin-top: 24rpx">已是最高等级</view>
     </view>
 
+    <view wx:if="{{!me.phone}}" class="card bind">
+      <view class="title">绑定手机号</view>
+      <view class="sub">在门店办过会员卡？绑定同一个手机号，储值、积分、宠物和消费记录会合并到这里。</view>
+      <button class="btn bind-btn" open-type="getPhoneNumber" bindgetphonenumber="onPhone" disabled="{{binding}}">
+        {{binding ? '绑定中…' : '微信手机号一键绑定'}}
+      </button>
+    </view>
+
     <view class="stats card">
       <view class="stat" data-url="/pages/ledger/ledger?kind=wallet" bindtap="open">
         <view class="stat-num">{{card.wallet}}</view>

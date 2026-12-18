@@ -148,3 +148,43 @@ test('orders: a failed page can be retried', async () => {
   assert.equal(page.data.error, '')
   assert.equal(page.data.list.length, 0)
 })
+
+test('member: binding a phone merges into the in-store member and reloads the card', async () => {
+  let customer = 5
+  const wx = withStore({
+    'GET /wx/me': (r) => ok(r.header.Authorization === 'Bearer tok-2'
+      ? { ...ME, wallet_balance: 88000 }
+      : { ...ME, phone: '', wallet_balance: 0 }),
+    'POST /wx/me/phone': (r) => {
+      assert.deepEqual(r.data, { store_id: 3, code: 'c-123' })
+      customer = 2
+      return ok({ customer_id: 2, token: 'tok-2', merged: true, phone: '138****5678' })
+    },
+  })
+  const page = loadPage('member', wx)
+  await page.onShow()
+  assert.equal(page.data.me.phone, '')
+
+  // The customer declined the WeChat prompt: no request.
+  await page.onPhone({ detail: { errMsg: 'getPhoneNumber:fail user deny' } })
+  assert.equal(wx.log.toasts.at(-1), '需要授权手机号才能绑定')
+  assert.ok(!wx.log.requests.some((r) => r.url.endsWith('/wx/me/phone')))
+
+  await page.onPhone({ detail: { code: 'c-123' } })
+  assert.equal(customer, 2)
+  assert.equal(wx.log.toasts.at(-1), '已合并到店会员')
+  assert.equal(page.data.card.wallet, '¥880.00')
+  assert.equal(page.data.binding, false)
+})
+
+test('member: a phone bound to another WeChat user shows the server message', async () => {
+  const wx = withStore({
+    'GET /wx/me': () => ok({ ...ME, phone: '' }),
+    'POST /wx/me/phone': () => fail(422, 42200, '该手机号已绑定其他微信，请到店处理'),
+  })
+  const page = loadPage('member', wx)
+  await page.onShow()
+  await page.onPhone({ detail: { code: 'c-1' } })
+  assert.equal(wx.log.toasts.at(-1), '该手机号已绑定其他微信，请到店处理')
+  assert.equal(page.data.binding, false)
+})

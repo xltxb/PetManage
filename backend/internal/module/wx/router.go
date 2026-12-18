@@ -18,5 +18,6 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, idem, loginLimit gin.Handler
 		wx.GET("/wallet-transactions", h.ledger("wallet"))
 		wx.GET("/points-transactions", h.ledger("points"))
 		wx.GET("/orders", h.Orders)
+		wx.POST("/me/phone", idem, h.BindPhone)
 	}
 }

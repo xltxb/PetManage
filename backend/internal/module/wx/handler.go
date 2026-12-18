@@ -267,3 +267,21 @@ func (h *Handler) Orders(c *gin.Context) {
 	}
 	response.Success(c, list)
 }
+
+func (h *Handler) BindPhone(c *gin.Context) {
+	who, ok := h.customer(c)
+	if !ok {
+		return
+	}
+	var req BindPhoneRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, apperr.BadRequest("请提供 store_id 和 code"))
+		return
+	}
+	resp, err := h.svc(c).BindPhone(appIDHeader(c), who, req)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	response.Success(c, resp)
+}

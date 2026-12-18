@@ -83,8 +83,8 @@ function signedPoints(n) {
 }
 
 const LEDGER_TYPES = {
-  wallet: { recharge: '充值', consume: '消费', refund: '退款', adjust: '余额调整' },
-  points: { earn: '消费得积分', redeem: '积分抵扣', adjust: '积分调整', expire: '积分过期' },
+  wallet: { recharge: '充值', consume: '消费', refund: '退款', adjust: '余额调整', merge: '合并小程序账户' },
+  points: { earn: '消费得积分', redeem: '积分抵扣', adjust: '积分调整', expire: '积分过期', merge: '合并小程序账户' },
 }
 
 function ledgerLabel(kind, type) {

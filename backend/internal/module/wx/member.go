@@ -27,9 +27,9 @@ func pageWindow(page, size int) (int, int) {
 }
 
 // maskPhone shows a real phone as 138****5678; the placeholder phone of a
-// customer who signed up in the mini-program ("wx" + openid) is hidden.
+// customer who signed up in the mini-program ("wx" + a hash of the openid) is hidden.
 func maskPhone(phone string) string {
-	if phone == "" || strings.HasPrefix(phone, "wx") {
+	if !hasRealPhone(phone) {
 		return ""
 	}
 	if len(phone) < 7 {
