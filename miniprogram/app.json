@@ -3,7 +3,10 @@
     "pages/stores/stores",
     "pages/services/services",
     "pages/book/book",
-    "pages/my/my"
+    "pages/my/my",
+    "pages/member/member",
+    "pages/ledger/ledger",
+    "pages/orders/orders"
   ],
   "window": {
     "navigationBarBackgroundColor": "#FFFDF8",
@@ -17,8 +20,18 @@
     "backgroundColor": "#FFFDF8",
     "borderStyle": "white",
     "list": [
-      { "pagePath": "pages/stores/stores", "text": "预约" },
-      { "pagePath": "pages/my/my", "text": "我的预约" }
+      {
+        "pagePath": "pages/stores/stores",
+        "text": "预约"
+      },
+      {
+        "pagePath": "pages/my/my",
+        "text": "我的预约"
+      },
+      {
+        "pagePath": "pages/member/member",
+        "text": "会员"
+      }
     ]
   },
   "style": "v2",

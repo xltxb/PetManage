@@ -72,4 +72,68 @@ function petError({ name, species }) {
   return ''
 }
 
-module.exports = { money, dayTabs, dateTime, statusLabel, canCancel, SPECIES, speciesLabel, petError }
+// signedMoney shows a stored-value change: +¥500.00 / -¥120.00.
+function signedMoney(cents) {
+  const n = Number(cents || 0)
+  return `${n < 0 ? '-' : '+'}${money(Math.abs(n))}`
+}
+
+function signedPoints(n) {
+  return `${n < 0 ? '' : '+'}${n}`
+}
+
+const LEDGER_TYPES = {
+  wallet: { recharge: '充值', consume: '消费', refund: '退款', adjust: '余额调整' },
+  points: { earn: '消费得积分', redeem: '积分抵扣', adjust: '积分调整', expire: '积分过期' },
+}
+
+function ledgerLabel(kind, type) {
+  return (LEDGER_TYPES[kind] || {})[type] || type
+}
+
+// dateMinute formats an instant as "2031-03-05 10:00" in store time.
+function dateMinute(date) {
+  if (!date) return ''
+  const p = storeParts(date)
+  return `${p.y}-${pad(p.m)}-${pad(p.d)} ${pad(p.hh)}:${pad(p.mm)}`
+}
+
+const ORDER_STATUS = { paid: '已支付', refunded: '已退款' }
+const BIZ_TYPES = { service: '服务', boarding: '寄养', retail: '商品', recharge: '充值', mixed: '综合' }
+const METHODS = { wechat: '微信', alipay: '支付宝', pos: '刷卡', cash: '现金', wallet: '储值' }
+
+function orderStatusLabel(s) {
+  return ORDER_STATUS[s] || s
+}
+
+function bizTypeLabel(t) {
+  return BIZ_TYPES[t] || t
+}
+
+function methodsLabel(methods) {
+  return (methods || '').split(',').filter(Boolean).map((m) => METHODS[m] || m).join(' + ')
+}
+
+// discountLabel turns a discount rate (95 = 5% off) into "95 折" or "无折扣".
+function discountLabel(rate) {
+  if (!rate || rate >= 100) return '无折扣'
+  return `${rate % 10 === 0 ? rate / 10 : (rate / 10).toFixed(1)} 折`
+}
+
+// tierProgress is how far total spend is toward the next tier:
+// { percent: 0-100, gapText: '再消费 ¥1200.00 升级金卡' }, or null at the top.
+function tierProgress(me) {
+  if (!me || !me.next_tier) return null
+  const from = (me.tier && me.tier.min_total_spend) || 0
+  const to = me.next_tier.min_total_spend
+  const span = Math.max(to - from, 1)
+  const percent = Math.max(0, Math.min(100, Math.floor(((me.total_spend - from) / span) * 100)))
+  const gap = Math.max(to - me.total_spend, 0)
+  return { percent, gapText: `再消费 ${money(gap)} 升级${me.next_tier.name}` }
+}
+
+module.exports = {
+  money, dayTabs, dateTime, statusLabel, canCancel, SPECIES, speciesLabel, petError,
+  signedMoney, signedPoints, ledgerLabel, dateMinute, orderStatusLabel, bizTypeLabel, methodsLabel,
+  discountLabel, tierProgress,
+}

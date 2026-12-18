@@ -157,6 +157,22 @@ function createApi(options) {
       return authed('GET', '/wx/appointments', {}, storeId)
     },
 
+    // The customer's membership card: tier, next tier, stored value, points.
+    me(storeId) {
+      return authed('GET', '/wx/me', {}, storeId)
+    },
+
+    // Stored-value (kind "wallet") or points (kind "points") history, newest first.
+    ledger(storeId, kind, page = 1, pageSize = 20) {
+      const path = kind === 'points' ? '/wx/points-transactions' : '/wx/wallet-transactions'
+      return authed('GET', path, { query: { page, page_size: pageSize } }, storeId)
+    },
+
+    // Paid and refunded orders with their items, newest first.
+    orders(storeId, page = 1, pageSize = 20) {
+      return authed('GET', '/wx/orders', { query: { page, page_size: pageSize } }, storeId)
+    },
+
     // Services of a store that can be booked online.
     listServiceOfferings(storeId) {
       return send('GET', '/wx/service-offerings', { query: { store_id: storeId } })
@@ -202,6 +218,9 @@ module.exports = {
   listPets: (...a) => instance().listPets(...a),
   createPet: (...a) => instance().createPet(...a),
   myAppointments: (...a) => instance().myAppointments(...a),
+  me: (...a) => instance().me(...a),
+  ledger: (...a) => instance().ledger(...a),
+  orders: (...a) => instance().orders(...a),
   createAppointment: (...a) => instance().createAppointment(...a),
   cancelAppointment: (...a) => instance().cancelAppointment(...a),
 }

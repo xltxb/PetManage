@@ -1,0 +1,54 @@
+<view class="wrap">
+  <view wx:if="{{loading}}" class="empty">加载中…</view>
+  <view wx:elif="{{noStore}}" class="empty">
+    <view>先选择常去的门店，再查看会员信息</view>
+    <view class="btn-ghost" style="margin-top: 24rpx" bindtap="goStores">选择门店</view>
+  </view>
+  <view wx:elif="{{error}}" class="empty">
+    <view>{{error}}</view>
+    <view class="btn-ghost" style="margin-top: 24rpx" bindtap="load">重试</view>
+  </view>
+  <block wx:else>
+    <view class="vip">
+      <view class="row">
+        <view>
+          <view class="vip-tier">{{card.tierName}}</view>
+          <view class="vip-sub">{{me.name}}<text wx:if="{{me.phone}}"> · {{me.phone}}</text></view>
+        </view>
+        <view class="vip-discount">{{card.discount}}</view>
+      </view>
+      <view wx:if="{{card.progress}}" class="vip-progress">
+        <view class="bar"><view class="bar-fill" style="width: {{card.progress.percent}}%"></view></view>
+        <view class="vip-sub">{{card.progress.gapText}}</view>
+      </view>
+      <view wx:else class="vip-sub" style="margin-top: 24rpx">已是最高等级</view>
+    </view>
+
+    <view class="stats card">
+      <view class="stat" data-url="/pages/ledger/ledger?kind=wallet" bindtap="open">
+        <view class="stat-num">{{card.wallet}}</view>
+        <view class="sub">储值余额 ›</view>
+      </view>
+      <view class="stat" data-url="/pages/ledger/ledger?kind=points" bindtap="open">
+        <view class="stat-num">{{me.points_balance}}</view>
+        <view class="sub">积分 ›</view>
+      </view>
+      <view class="stat">
+        <view class="stat-num">{{card.totalSpend}}</view>
+        <view class="sub">累计消费</view>
+      </view>
+    </view>
+
+    <view class="card menu">
+      <view class="menu-row row" data-url="/pages/orders/orders" bindtap="open">
+        <text>消费记录</text><text class="faint">›</text>
+      </view>
+      <view class="menu-row row" data-url="/pages/ledger/ledger?kind=wallet" bindtap="open">
+        <text>储值明细</text><text class="faint">›</text>
+      </view>
+      <view class="menu-row row" data-url="/pages/ledger/ledger?kind=points" bindtap="open">
+        <text>积分明细</text><text class="faint">›</text>
+      </view>
+    </view>
+  </block>
+</view>

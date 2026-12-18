@@ -1,0 +1,4 @@
+.entry { padding: 24rpx 0; }
+.entry + .entry { border-top: 1rpx solid #E9E0D1; }
+.amount { font-size: 30rpx; font-weight: 600; font-variant-numeric: tabular-nums; }
+.plus { color: #C9542C; }

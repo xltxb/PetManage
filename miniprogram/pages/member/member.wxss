@@ -1,0 +1,20 @@
+.vip {
+  background: linear-gradient(135deg, #E26B41, #C9542C);
+  color: #fff; border-radius: 24rpx; padding: 36rpx 32rpx; margin-bottom: 20rpx;
+}
+.vip-tier { font-size: 40rpx; font-weight: 700; }
+.vip-sub { font-size: 24rpx; opacity: .85; margin-top: 8rpx; }
+.vip-discount {
+  font-size: 26rpx; font-weight: 600; padding: 6rpx 18rpx;
+  border-radius: 999rpx; background: rgba(255, 255, 255, .2);
+}
+.vip-progress { margin-top: 32rpx; }
+.bar { height: 10rpx; border-radius: 999rpx; background: rgba(255, 255, 255, .3); overflow: hidden; }
+.bar-fill { height: 100%; background: #fff; border-radius: 999rpx; }
+.stats { display: flex; padding: 28rpx 0; }
+.stat { flex: 1; text-align: center; }
+.stat + .stat { border-left: 1rpx solid #E9E0D1; }
+.stat-num { font-size: 32rpx; font-weight: 600; font-variant-numeric: tabular-nums; }
+.menu { padding: 0 28rpx; }
+.menu-row { line-height: 96rpx; }
+.menu-row + .menu-row { border-top: 1rpx solid #E9E0D1; }
