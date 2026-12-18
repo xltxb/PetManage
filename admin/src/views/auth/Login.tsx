@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
-import { Lock, User } from 'lucide-react'
+import { Building2, Lock, User } from 'lucide-react'
 import PawMark from '../../components/PawMark'
 import { useAuthStore } from '../../stores/auth'
+import { normalizeTenantCode } from '../../lib/tenant'
 
 // Faint paw prints scattered over the background, as on the brand board.
 const paws = [
@@ -16,6 +17,8 @@ const paws = [
 export default function Login() {
   const navigate = useNavigate()
   const login = useAuthStore((s) => s.login)
+  // The last merchant code is remembered so staff don't retype it.
+  const [tenantCode, setTenantCode] = useState(() => localStorage.getItem('tenantCode') || '')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -26,7 +29,10 @@ export default function Login() {
     setError('')
     setLoading(true)
     try {
-      await login(username, password)
+      const code = normalizeTenantCode(tenantCode)
+      await login(username, password, code || undefined)
+      if (code) localStorage.setItem('tenantCode', code)
+      else localStorage.removeItem('tenantCode')
       navigate('/')
     } catch (err) {
       const maybe = err as { response?: { data?: { message?: string } } }
@@ -77,6 +83,22 @@ export default function Login() {
             <p className="mt-1 text-sm muted">登录爪迹门店后台</p>
           </div>
           <form onSubmit={handleLogin} className="space-y-4">
+            <label className="label">
+              商户编码
+              <span className="relative">
+                <Building2 size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-ink-faint)]" />
+                <input
+                  value={tenantCode}
+                  onChange={(e) => setTenantCode(e.target.value)}
+                  type="text"
+                  placeholder="商户编码（单商户可留空）"
+                  className="field py-2.5 pl-9"
+                  autoComplete="organization"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                />
+              </span>
+            </label>
             <label className="label">
               用户名
               <span className="relative">

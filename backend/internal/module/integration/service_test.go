@@ -46,7 +46,7 @@ func (f *fakeRepo) Get(tenantID int64, kind string) (*Integration, error) {
 
 func (f *fakeRepo) Upsert(i *Integration) error {
 	for k, r := range f.rows {
-		if k != key(i.TenantID, i.Kind) && r.Kind == i.Kind && r.AppID != nil && i.AppID != nil && *r.AppID == *i.AppID {
+		if k != key(i.TenantID, i.Kind) && r.Kind == i.Kind && r.Kind == KindWechatMini && r.AppID != nil && i.AppID != nil && *r.AppID == *i.AppID {
 			return errors.New(`duplicate key value violates unique constraint "uq_tenant_integrations_app"`)
 		}
 	}
@@ -197,5 +197,17 @@ func TestImportFromEnvOnce(t *testing.T) {
 	noKey := NewService(newFakeRepo(), &secretbox.Box{})
 	if _, err := noKey.ImportFromEnv("default", creds); err == nil {
 		t.Fatal("import without a master key should report an error")
+	}
+}
+
+func TestTenantsMayShareSMSAndOfficialAccount(t *testing.T) {
+	svc, _ := newTestService(t)
+	for _, kind := range []string{KindSMS, KindWechatMp} {
+		if _, err := svc.Save(1, kind, SaveRequest{AppID: "shared", Secret: "s"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Save(2, kind, SaveRequest{AppID: "shared", Secret: "s"}); err != nil {
+			t.Fatalf("%s shared by two tenants: %v", kind, err)
+		}
 	}
 }

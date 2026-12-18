@@ -3,6 +3,7 @@ import { Clock, Gift, House, RefreshCw, Save, ToggleRight, type LucideIcon } fro
 import client from '../../api/client'
 import { CardHeader, Notice } from '../../components/ui'
 import { errorMessage, idem } from '../../lib/http'
+import IntegrationSettings from './IntegrationSettings'
 import s from './SettingView.module.css'
 
 type SettingsResponse = Record<string, unknown>
@@ -302,6 +303,8 @@ export default function SettingView() {
           {saving ? '保存中...' : '保存全部设置'}
         </button>
       </div>
+
+      <IntegrationSettings />
     </div>
   )
 }

@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react'
 import { createBrowserRouter, redirect } from 'react-router'
 import { isLoggedIn } from './stores/auth'
+import { isPlatformLoggedIn } from './api/platform'
 
 // Pages are loaded on demand, one chunk each.
 const page = (load: () => Promise<{ default: ComponentType }>) => async () => ({
@@ -8,6 +9,20 @@ const page = (load: () => Promise<{ default: ComponentType }>) => async () => ({
 })
 
 export const router = createBrowserRouter([
+  // Platform console: its own login and token, outside the staff shell.
+  {
+    path: '/platform/login',
+    loader: () => (isPlatformLoggedIn() ? redirect('/platform') : null),
+    lazy: page(() => import('./views/platform/PlatformLogin')),
+  },
+  {
+    path: '/platform',
+    loader: () => (isPlatformLoggedIn() ? null : redirect('/platform/login')),
+    lazy: page(() => import('./views/platform/PlatformLayout')),
+    children: [
+      { index: true, lazy: page(() => import('./views/platform/TenantList')) },
+    ],
+  },
   {
     path: '/login',
     // Logged-in users have nothing to do on the login page.

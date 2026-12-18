@@ -86,7 +86,7 @@ func (s *Service) Save(tenantID int64, kind string, req SaveRequest) (*View, err
 	}
 	if err := s.repo.Upsert(row); err != nil {
 		if strings.Contains(err.Error(), "uq_tenant_integrations_app") {
-			return nil, apperr.New(errcode.ResourceConflict, "该 AppID 已被其他商户使用")
+			return nil, apperr.New(errcode.ResourceConflict, "该小程序 AppID 已被其他商户使用")
 		}
 		return nil, apperr.Internal(err)
 	}

@@ -7,12 +7,23 @@ export interface StoreInfo {
   role: string
 }
 
+export interface TenantInfo {
+  id: number
+  code: string
+  name: string
+}
+
 interface TokenResponse {
   access: string
   refresh: string
   stores?: StoreInfo[]
   current_store_id?: number
+  tenant?: TenantInfo
 }
+
+// The staff session's keys; logout removes only these, so the remembered
+// merchant code and a platform console session survive it.
+const SESSION_KEYS = ['access', 'refresh', 'stores', 'storeId', 'role', 'tenant']
 
 interface AuthState {
   accessToken: string
@@ -20,8 +31,10 @@ interface AuthState {
   stores: StoreInfo[]
   currentStoreId: number
   currentRole: string
+  tenant: TenantInfo | null
   userDisplayName: string
-  login: (username: string, password: string) => Promise<void>
+  /** Logs in; an empty tenantCode lets the server use its default merchant. */
+  login: (username: string, password: string, tenantCode?: string) => Promise<void>
   tryRefresh: () => Promise<boolean>
   switchStore: (storeId: number) => Promise<void>
   logout: () => void
@@ -33,6 +46,15 @@ function loadStores(): StoreInfo[] {
     return Array.isArray(parsed) ? parsed : []
   } catch {
     return []
+  }
+}
+
+function loadTenant(): TenantInfo | null {
+  try {
+    const parsed = JSON.parse(localStorage.getItem('tenant') || 'null')
+    return parsed && typeof parsed === 'object' && typeof parsed.name === 'string' ? parsed : null
+  } catch {
+    return null
   }
 }
 
@@ -61,6 +83,10 @@ export const useAuthStore = create<AuthState>()((set, get) => {
       localStorage.setItem('stores', JSON.stringify(data.stores))
       set({ stores: data.stores })
     }
+    if (data.tenant) {
+      localStorage.setItem('tenant', JSON.stringify(data.tenant))
+      set({ tenant: data.tenant })
+    }
     const storeId = data.current_store_id || get().stores[0]?.id
     if (storeId) setCurrentStore(storeId)
   }
@@ -71,10 +97,12 @@ export const useAuthStore = create<AuthState>()((set, get) => {
     stores: loadStores(),
     currentStoreId: Number(localStorage.getItem('storeId')) || 0,
     currentRole: localStorage.getItem('role') || '',
+    tenant: loadTenant(),
     userDisplayName: '',
 
-    async login(username, password) {
-      const { data } = await client.post('/auth/login', { username, password })
+    async login(username, password, tenantCode) {
+      const body = tenantCode ? { tenant_code: tenantCode, username, password } : { username, password }
+      const { data } = await client.post('/auth/login', body)
       applyTokenResponse(data.data)
     },
 
@@ -105,8 +133,8 @@ export const useAuthStore = create<AuthState>()((set, get) => {
     },
 
     logout() {
-      set({ accessToken: '', refreshToken: '', stores: [] })
-      localStorage.clear()
+      set({ accessToken: '', refreshToken: '', stores: [], tenant: null })
+      SESSION_KEYS.forEach((key) => localStorage.removeItem(key))
       window.location.href = '/login'
     },
   }

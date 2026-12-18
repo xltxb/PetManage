@@ -5,6 +5,7 @@ import {
 } from 'lucide-react'
 import { useAuthStore } from '../stores/auth'
 import PawMark from '../components/PawMark'
+import { roleLabel } from '../lib/tenant'
 
 type Icon = ComponentType<{ size?: number; strokeWidth?: number }>
 interface NavItem { to: string; label: string; sub: string; icon: Icon }
@@ -33,22 +34,19 @@ const navGroups: { title: string; items: NavItem[] }[] = [
 
 const allItems = navGroups.flatMap((g) => g.items)
 
-const roleLabels: Record<string, string> = {
-  super_admin: '超级管理员', store_manager: '店长', front_desk: '前台', staff: '店员', finance: '财务',
-}
-
 export default function AppShell() {
   const location = useLocation()
   const stores = useAuthStore((s) => s.stores)
   const currentRole = useAuthStore((s) => s.currentRole)
   const currentStoreId = useAuthStore((s) => s.currentStoreId)
+  const tenant = useAuthStore((s) => s.tenant)
   const switchStoreTo = useAuthStore((s) => s.switchStore)
   const logout = useAuthStore((s) => s.logout)
   const [selectedStore, setSelectedStore] = useState(currentStoreId)
 
   const page = allItems.find((n) => n.to === location.pathname)
   const storeName = stores.find((s) => s.id === currentStoreId)?.name || '门店'
-  const roleName = roleLabels[currentRole] || currentRole
+  const roleName = roleLabel(currentRole)
 
   async function switchStore(storeId: number) {
     setSelectedStore(storeId)
@@ -94,6 +92,11 @@ export default function AppShell() {
             <Store size={17} strokeWidth={2} />
           </span>
           <div className="min-w-0 leading-tight">
+            {tenant && (
+              <div className="mb-0.5 truncate text-[11px] text-white/45" title={`商户编码 ${tenant.code}`}>
+                {tenant.name}
+              </div>
+            )}
             <div className="text-sm font-semibold truncate">{storeName}</div>
             <div className="text-xs text-white/50">{roleName}</div>
           </div>
