@@ -19,6 +19,7 @@ import (
 	"pawprint/backend/internal/module/inventory"
 	"pawprint/backend/internal/module/member"
 	"pawprint/backend/internal/module/notification"
+	"pawprint/backend/internal/module/org"
 	"pawprint/backend/internal/module/pet"
 	"pawprint/backend/internal/module/platform"
 	"pawprint/backend/internal/module/setting"
@@ -107,6 +108,7 @@ func Setup(db *gorm.DB, cfg *config.Config) *gin.Engine {
 	settlement.RegisterRoutes(protected, settlement.NewScopedHandler(func(c *gin.Context) *settlement.Service { return servicesFor(c).settlement }), authSvc, idem)
 	boarding.RegisterRoutes(protected, boarding.NewScopedHandler(func(c *gin.Context) *boarding.Service { return servicesFor(c).boarding }), authSvc, idem)
 	analytics.RegisterRoutes(protected, analytics.NewScopedHandler(func(c *gin.Context) *analytics.Service { return servicesFor(c).analytics }), authSvc)
+	org.RegisterRoutes(protected, org.NewScopedHandler(func(c *gin.Context) *org.Service { return servicesFor(c).org }), authSvc, idem)
 
 	// WeChat mini-program routes (customer-facing). The tenant is known only
 	// once the service has resolved the AppID, so the connection starts
@@ -146,6 +148,7 @@ type services struct {
 	settlement   *settlement.Service
 	boarding     *boarding.Service
 	analytics    *analytics.Service
+	org          *org.Service
 }
 
 func newServices(db *gorm.DB, cfg *config.Config, integrations *integration.Service) *services {
@@ -202,6 +205,7 @@ func newServices(db *gorm.DB, cfg *config.Config, integrations *integration.Serv
 		}),
 	)
 	s.analytics = analytics.NewService(analytics.NewRepository(db))
+	s.org = org.NewService(org.NewRepository(db))
 	return s
 }
 

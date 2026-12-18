@@ -610,7 +610,7 @@ unpaid(待结算) ──pay──▶ paid(已结算) ──refund──▶ refun
 - 平台后台：`/api/platform/auth/login`、`/api/platform/tenants`（列表/开通）、`/api/platform/tenants/{id}/disable|enable|reset-password`。平台令牌使用独立的密钥与受众，与员工令牌互不通用。
 
 ### 9.3 主要资源端点（概览，细节见 openapi）
-`/auth/* /stores /users /roles /permissions`
+`/auth/* /stores /staff /roles /permissions`（门店：`store:manage`，仅商户管理员；员工：`user:manage`，商户管理员管全部门店，店长只管本店的前台、服务人员和财务）
 `/customers /customers/{id}/wallet /customers/{id}/points /pets /pets/{id}/health /pets/{id}/weights`
 `/services /service-offerings /stations /appointments /appointments/{id}/transitions`
 `/room-types /rooms /boarding-orders /boarding-orders/{id}/check-in /check-out /care-logs`

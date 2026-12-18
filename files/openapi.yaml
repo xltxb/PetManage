@@ -24,6 +24,7 @@ tags:
   - name: settlement
   - name: wx (顾客小程序)
   - name: integration (商户第三方配置)
+  - name: org (门店与员工)
   - name: platform (平台后台)
 
 security:
@@ -547,6 +548,175 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Envelope' }
 
+  /stores:
+    get:
+      tags: [org (门店与员工)]
+      summary: 本商户的门店（store:manage，仅商户管理员）
+      parameters: [{ $ref: '#/components/parameters/StoreId' }]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [org (门店与员工)]
+      summary: 新增门店（建好默认房型与门店设置，所有商户管理员自动获得该门店）
+      parameters: [{ $ref: '#/components/parameters/StoreId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name]
+              properties:
+                code: { type: string, pattern: '^[A-Za-z0-9_-]{1,32}$' }
+                name: { type: string, maxLength: 64 }
+                phone: { type: string }
+                address: { type: string }
+      responses:
+        '201': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+        '422':
+          description: 门店编码已存在（code 3002）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Envelope' }
+
+  /stores/{id}:
+    put:
+      tags: [org (门店与员工)]
+      summary: 修改门店名称、联系方式或状态（不能停用当前所在门店，至少保留一家营业中的门店）
+      parameters:
+        - $ref: '#/components/parameters/StoreId'
+        - { in: path, name: id, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, status]
+              properties:
+                name: { type: string }
+                phone: { type: string }
+                address: { type: string }
+                status: { type: integer, enum: [1, 2] }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /roles:
+    get:
+      tags: [org (门店与员工)]
+      summary: 当前用户可授予的角色（user:manage）
+      parameters: [{ $ref: '#/components/parameters/StoreId' }]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+
+  /staff:
+    get:
+      tags: [org (门店与员工)]
+      summary: 员工及其各门店角色（店长只看到本店可管理的员工）
+      parameters: [{ $ref: '#/components/parameters/StoreId' }]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+    post:
+      tags: [org (门店与员工)]
+      summary: 新增员工（店长只能为本店授予前台、服务人员或财务）
+      parameters: [{ $ref: '#/components/parameters/StoreId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password, roles]
+              properties:
+                username: { type: string, pattern: '^[A-Za-z0-9._-]{1,64}$' }
+                display_name: { type: string }
+                phone: { type: string }
+                password: { type: string, minLength: 8 }
+                roles:
+                  type: array
+                  minItems: 1
+                  items: { $ref: '#/components/schemas/RoleAssignment' }
+      responses:
+        '201': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422':
+          description: 用户名或手机号已存在（code 3002）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Envelope' }
+
+  /staff/{id}:
+    put:
+      tags: [org (门店与员工)]
+      summary: 修改员工姓名、手机或状态（不能停用自己，至少保留一名在职的商户管理员）
+      parameters:
+        - $ref: '#/components/parameters/StoreId'
+        - { in: path, name: id, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                display_name: { type: string }
+                phone: { type: string }
+                status: { type: integer, enum: [1, 2] }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /staff/{id}/roles:
+    put:
+      tags: [org (门店与员工)]
+      summary: 替换员工的门店角色（店长只改本店的角色）
+      parameters:
+        - $ref: '#/components/parameters/StoreId'
+        - { in: path, name: id, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [roles]
+              properties:
+                roles:
+                  type: array
+                  items: { $ref: '#/components/schemas/RoleAssignment' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /staff/{id}/reset-password:
+    post:
+      tags: [org (门店与员工)]
+      summary: 重置员工密码并解除锁定
+      parameters:
+        - $ref: '#/components/parameters/StoreId'
+        - { in: path, name: id, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties: { password: { type: string, minLength: 8 } }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/Error' }
+
   /platform/auth/login:
     servers: [{ url: /api, description: 平台后台 }]
     post:
@@ -717,6 +887,12 @@ components:
         message: { type: string }
         data: {}
         trace_id: { type: string }
+    RoleAssignment:
+      type: object
+      required: [store_id, role]
+      properties:
+        store_id: { type: integer }
+        role: { type: string, enum: [super_admin, store_manager, front_desk, staff, finance] }
     TenantInfo:
       type: object
       properties:

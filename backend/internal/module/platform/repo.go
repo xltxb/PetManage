@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
+
+	"pawprint/backend/internal/pkg/tenantdefaults"
 )
 
 // Repository is the console's data access. Tenants, stores, users and
@@ -107,35 +109,11 @@ func (r *repo) CreateTenant(req CreateTenantRequest, passwordHash string) (int64
 				SELECT ?, ?, ?, id FROM roles WHERE code = 'super_admin'`, tenantID, userID, storeID).Error; err != nil {
 				return err
 			}
-			for i, t := range defaultTiers {
-				if err := tx.Exec(`INSERT INTO membership_tiers (tenant_id, code, name, min_total_spend, discount_rate, points_rate, sort)
-					VALUES (?, ?, ?, ?, ?, ?, ?)`, tenantID, t.code, t.name, t.minSpend, t.discountRate, t.pointsRate, i).Error; err != nil {
-					return err
-				}
+			if err := tenantdefaults.InsertTenantDefaults(tx, tenantID); err != nil {
+				return err
 			}
-			for i, c := range defaultCategories {
-				if err := tx.Exec(`INSERT INTO service_categories (tenant_id, code, name, color, sort) VALUES (?, ?, ?, ?, ?)`,
-					tenantID, c.code, c.name, c.color, i).Error; err != nil {
-					return err
-				}
-			}
-			for i, rt := range defaultRoomTypes {
-				if err := tx.Exec(`INSERT INTO room_types (tenant_id, store_id, code, name, price_per_night, capacity, sort)
-					VALUES (?, ?, ?, ?, ?, ?, ?)`, tenantID, storeID, rt.code, rt.name, rt.price, rt.capacity, i).Error; err != nil {
-					return err
-				}
-			}
-			for _, kv := range defaultTenantSettings {
-				if err := tx.Exec(`INSERT INTO system_settings (tenant_id, store_id, key, value) VALUES (?, NULL, ?, ?::jsonb)`,
-					tenantID, kv[0], kv[1]).Error; err != nil {
-					return err
-				}
-			}
-			for _, kv := range defaultStoreSettings {
-				if err := tx.Exec(`INSERT INTO system_settings (tenant_id, store_id, key, value) VALUES (?, ?, ?, ?::jsonb)`,
-					tenantID, storeID, kv[0], kv[1]).Error; err != nil {
-					return err
-				}
+			if err := tenantdefaults.InsertStoreDefaults(tx, tenantID, storeID); err != nil {
+				return err
 			}
 			return nil
 		})

@@ -1,14 +1,16 @@
 import { useState, type ComponentType } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router'
 import {
-  CalendarDays, ChartColumn, House, LayoutGrid, LogOut, Package, PawPrint, Settings, Store, Users, Wallet,
+  CalendarDays, ChartColumn, House, LayoutGrid, LogOut, Package, PawPrint, Settings, Store, Users, UsersRound, Wallet,
 } from 'lucide-react'
 import { useAuthStore } from '../stores/auth'
 import PawMark from '../components/PawMark'
 import { roleLabel } from '../lib/tenant'
+import { STAFF_MANAGER_ROLES } from '../lib/staff'
 
 type Icon = ComponentType<{ size?: number; strokeWidth?: number }>
-interface NavItem { to: string; label: string; sub: string; icon: Icon }
+/** roles: only these roles see the item; omitted means everyone. */
+interface NavItem { to: string; label: string; sub: string; icon: Icon; roles?: string[] }
 
 const navGroups: { title: string; items: NavItem[] }[] = [
   {
@@ -26,6 +28,7 @@ const navGroups: { title: string; items: NavItem[] }[] = [
     title: '运营 · OPERATIONS',
     items: [
       { to: '/settlements', label: '结算收银', sub: 'Checkout · 收款 · 退款', icon: Wallet },
+      { to: '/staff', label: '门店与员工', sub: 'Stores & Staff · 账号 · 角色', icon: UsersRound, roles: STAFF_MANAGER_ROLES },
       { to: '/analytics', label: '数据分析', sub: 'Analytics · 收入 · 留存', icon: ChartColumn },
       { to: '/settings', label: '系统设置', sub: 'Settings · 门店参数', icon: Settings },
     ],
@@ -47,6 +50,9 @@ export default function AppShell() {
   const page = allItems.find((n) => n.to === location.pathname)
   const storeName = stores.find((s) => s.id === currentStoreId)?.name || '门店'
   const roleName = roleLabel(currentRole)
+  const visibleGroups = navGroups
+    .map((g) => ({ ...g, items: g.items.filter((i) => !i.roles || i.roles.includes(currentRole)) }))
+    .filter((g) => g.items.length > 0)
 
   async function switchStore(storeId: number) {
     setSelectedStore(storeId)
@@ -73,7 +79,7 @@ export default function AppShell() {
           </div>
         </div>
         <nav className="flex-1 px-4 overflow-y-auto space-y-6" aria-label="主导航">
-          {navGroups.map((group) => (
+          {visibleGroups.map((group) => (
             <div key={group.title}>
               <div className="eyebrow px-3 mb-2 text-white/35">{group.title}</div>
               <div className="space-y-1">
