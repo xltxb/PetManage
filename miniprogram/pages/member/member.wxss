@@ -18,3 +18,5 @@
 .menu { padding: 0 28rpx; }
 .menu-row { line-height: 96rpx; }
 .menu-row + .menu-row { border-top: 1rpx solid #E9E0D1; }
+.bind .sub { line-height: 1.6; }
+.bind-btn { margin-top: 24rpx; }

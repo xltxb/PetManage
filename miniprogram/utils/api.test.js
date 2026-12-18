@@ -104,3 +104,22 @@ test('network failure is an ApiError', async () => {
   const api = createApi({ wx: fakeWx(() => [0]), baseURL: 'https://api.test/api/v1' })
   await assert.rejects(api.listServiceOfferings(3), (err) => err instanceof ApiError && err.status === 0)
 })
+
+test('bindPhone keeps the token of the member merged into', async () => {
+  const wx = fakeWx((opts) => {
+    if (opts.url.endsWith('/wx/auth/login')) return ok({ customer_id: 7, token: 'tok-7' })
+    if (opts.url.endsWith('/wx/me/phone')) {
+      assert.deepEqual(opts.data, { store_id: 3, code: 'phone-code' })
+      assert.equal(opts.header.Authorization, 'Bearer tok-7')
+      assert.ok(opts.header['Idempotency-Key'])
+      return ok({ customer_id: 2, token: 'tok-2', merged: true, phone: '138****0002' })
+    }
+    return ok(null)
+  })
+  const api = createApi({ wx, baseURL: 'https://api.test/api/v1' })
+  const got = await api.bindPhone(3, 'phone-code')
+  assert.equal(got.merged, true)
+  assert.equal(api.customerId(), 2)
+  await api.me(3)
+  assert.equal(wx.requests.at(-1).header.Authorization, 'Bearer tok-2')
+})

@@ -157,6 +157,18 @@ function createApi(options) {
       return authed('GET', '/wx/appointments', {}, storeId)
     },
 
+    // Bind the phone WeChat verified (code from a button with
+    // open-type="getPhoneNumber"). If a member registered in store has that
+    // phone, this account is merged into the member and from then on the
+    // customer is that member: the new token is kept.
+    // Returns { customer_id, token, merged, phone }.
+    async bindPhone(storeId, code) {
+      const data = await authed('POST', '/wx/me/phone', { data: { store_id: storeId, code }, idempotent: true }, storeId)
+      wx.setStorageSync(TOKEN_KEY, data.token)
+      wx.setStorageSync(CUSTOMER_KEY, data.customer_id)
+      return data
+    },
+
     // The customer's membership card: tier, next tier, stored value, points.
     me(storeId) {
       return authed('GET', '/wx/me', {}, storeId)
@@ -219,6 +231,7 @@ module.exports = {
   createPet: (...a) => instance().createPet(...a),
   myAppointments: (...a) => instance().myAppointments(...a),
   me: (...a) => instance().me(...a),
+  bindPhone: (...a) => instance().bindPhone(...a),
   ledger: (...a) => instance().ledger(...a),
   orders: (...a) => instance().orders(...a),
   createAppointment: (...a) => instance().createAppointment(...a),

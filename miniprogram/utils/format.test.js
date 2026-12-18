@@ -44,6 +44,7 @@ test('ledger and order labels', () => {
   assert.equal(f.signedPoints(-50), '-50')
   assert.equal(f.ledgerLabel('wallet', 'recharge'), '充值')
   assert.equal(f.ledgerLabel('points', 'earn'), '消费得积分')
+  assert.equal(f.ledgerLabel('wallet', 'merge'), '合并小程序账户')
   assert.equal(f.dateMinute('2031-03-04T17:30:00Z'), '2031-03-05 01:30')
   assert.equal(f.orderStatusLabel('refunded'), '已退款')
   assert.equal(f.bizTypeLabel('boarding'), '寄养')
