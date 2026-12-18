@@ -101,7 +101,7 @@ TENANT_SECRET_KEY=
 
 微信和短信的 AppID、密钥按商户配置，加密保存在数据库，接口为 `GET /api/v1/integrations` 和 `PUT /api/v1/integrations/{wechat_mini|wechat_mp|sms}`（需要 `setting:manage` 权限，密钥只能写入、不能读出）。旧的 `WECHAT_MINI_APPID`、`WECHAT_MINI_SECRET`、`WECHAT_MP_APPID`、`WECHAT_MP_SECRET`、`SMS_PROVIDER`、`SMS_ACCESS_KEY`、`SMS_SECRET`、`SMS_SIGN` 环境变量如果设置了，服务启动时会一次性导入默认商户（需要先设置 `TENANT_SECRET_KEY`）；之后以后台配置为准。
 
-`APP_ENV=prod` 时，小程序的每个请求都必须带请求头 `X-Wx-AppId`（小程序端取 `wx.getAccountInfoSync().miniProgram.appId`），后端按它确定商户，并用该商户的 AppSecret 向微信换取 openid。非生产环境下可以不带，此时按门店确定商户；商户没配置小程序时，登录的 code 直接当作 openid，仅供开发调试。
+`APP_ENV=prod` 时，小程序的每个请求都必须带请求头 `X-Wx-AppId`（小程序端取 `wx.getAccountInfoSync().miniProgram.appId`；`miniprogram/utils/api.js` 已封装好，见 `miniprogram/README.md`），后端按它确定商户，并用该商户的 AppSecret 向微信换取 openid。非生产环境下可以不带，此时按门店确定商户；商户没配置小程序时，登录的 code 直接当作 openid，仅供开发调试。
 
 生产或共享环境中必须替换 `JWT_ACCESS_SECRET` 和 `JWT_REFRESH_SECRET`。
 
