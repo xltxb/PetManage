@@ -520,6 +520,59 @@ paths:
         '201': { $ref: '#/components/responses/Ok' }
         '400': { $ref: '#/components/responses/Error' }
 
+  /wx/me:
+    get:
+      tags: [wx (顾客小程序)]
+      summary: 我的会员卡
+      description: |
+        当前等级、下一等级（最高等级时为 null）、储值余额、积分、累计消费（金额单位：分）。
+        手机号打码显示；只在小程序注册、还没有真实手机号的顾客返回空字符串。
+      parameters:
+        - $ref: '#/components/parameters/WxAppId'
+      responses:
+        '200':
+          description: '{ name, phone, tier { name, discount_rate, min_total_spend }, next_tier, wallet_balance, points_balance, total_spend }'
+        '401': { $ref: '#/components/responses/Error' }
+
+  /wx/wallet-transactions:
+    get:
+      tags: [wx (顾客小程序)]
+      summary: 储值明细（新的在前，分页）
+      description: type 为 recharge/consume/refund/adjust，amount 有符号。不返回店内备注。
+      parameters:
+        - $ref: '#/components/parameters/WxAppId'
+        - { in: query, name: page, schema: { type: integer, default: 1 } }
+        - { in: query, name: page_size, schema: { type: integer, default: 20, maximum: 50 } }
+      responses:
+        '200':
+          description: '[{ id, type, amount, balance_after, store_name, created_at }]'
+
+  /wx/points-transactions:
+    get:
+      tags: [wx (顾客小程序)]
+      summary: 积分明细（新的在前，分页）
+      description: type 为 earn/redeem/adjust/expire。字段同储值明细。
+      parameters:
+        - $ref: '#/components/parameters/WxAppId'
+        - { in: query, name: page, schema: { type: integer, default: 1 } }
+        - { in: query, name: page_size, schema: { type: integer, default: 20, maximum: 50 } }
+      responses:
+        '200':
+          description: '[{ id, type, amount, balance_after, store_name, created_at }]'
+
+  /wx/orders:
+    get:
+      tags: [wx (顾客小程序)]
+      summary: 消费记录（已支付、已退款的结算单，新的在前，分页）
+      description: 退款生成的红冲单不单独列出。methods 为成功支付的方式，逗号分隔。
+      parameters:
+        - $ref: '#/components/parameters/WxAppId'
+        - { in: query, name: page, schema: { type: integer, default: 1 } }
+        - { in: query, name: page_size, schema: { type: integer, default: 20, maximum: 50 } }
+      responses:
+        '200':
+          description: '[{ id, code, biz_type, status, store_name, total_amount, discount_amount, paid_amount, paid_at, methods, items [{ name, quantity, amount }] }]'
+
   /wx/service-offerings:
     get:
       tags: [wx (顾客小程序)]

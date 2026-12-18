@@ -69,3 +69,54 @@ type MyAppointment struct {
 	PetName        string     `json:"pet_name"`
 	ServiceName    string     `json:"service_name"`
 }
+
+// Tier is a membership tier as the customer sees it.
+type Tier struct {
+	Name          string `json:"name"`
+	DiscountRate  int16  `json:"discount_rate"`
+	MinTotalSpend int64  `json:"min_total_spend"`
+}
+
+// Me is the customer's membership card.
+type Me struct {
+	Name          string `json:"name"`
+	Phone         string `json:"phone"` // masked; empty until a real phone is on file
+	Tier          *Tier  `json:"tier"`
+	NextTier      *Tier  `json:"next_tier"` // nil at the top tier
+	WalletBalance int64  `json:"wallet_balance"`
+	PointsBalance int64  `json:"points_balance"`
+	TotalSpend    int64  `json:"total_spend"`
+}
+
+// LedgerEntry is one change of stored value or points.
+type LedgerEntry struct {
+	ID           int64     `json:"id"`
+	Type         string    `json:"type"`
+	Amount       int64     `json:"amount"`
+	BalanceAfter int64     `json:"balance_after"`
+	StoreName    string    `json:"store_name"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+// OrderItem is one line of a settlement.
+type OrderItem struct {
+	SettlementID int64  `json:"-"`
+	Name         string `json:"name"`
+	Quantity     int    `json:"quantity"`
+	Amount       int64  `json:"amount"`
+}
+
+// Order is a paid or refunded settlement of the customer.
+type Order struct {
+	ID             int64       `json:"id"`
+	Code           string      `json:"code"`
+	BizType        string      `json:"biz_type"`
+	Status         string      `json:"status"`
+	StoreName      string      `json:"store_name"`
+	TotalAmount    int64       `json:"total_amount"`
+	DiscountAmount int64       `json:"discount_amount"`
+	PaidAmount     int64       `json:"paid_amount"`
+	PaidAt         *time.Time  `json:"paid_at"`
+	Methods        string      `json:"methods"` // successful payment methods, comma separated
+	Items          []OrderItem `json:"items" gorm:"-"`
+}

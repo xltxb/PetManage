@@ -10,10 +10,13 @@ PawPrint 的顾客端，原生微信小程序。用微信开发者工具打开�
 | 服务列表 | `pages/services` | 所选门店可在线预约的服务、价格和时长。 |
 | 预约 | `pages/book` | 选宠物（没有就当场添加）、未来 7 天的日期、可约时间，确认预约。约满的时间置灰不可选；提交时刚好被约满会提示并刷新时间。 |
 | 我的预约 | `pages/my` | 今天起的预约，北京时间显示；待到店的可以取消（受门店取消时限约束）。底部 tab"我的预约"。 |
+| 我的会员 | `pages/member` | 等级、折扣、升级进度，储值余额、积分、累计消费；入口到明细和消费记录。底部 tab"会员"。 |
+| 储值 / 积分明细 | `pages/ledger?kind=wallet\|points` | 新的在前，上拉加载更多，下拉刷新。 |
+| 消费记录 | `pages/orders` | 已支付、已退款的结算单，含明细、会员优惠、实付和支付方式。 |
 
 可约时间由后端计算：按门店"营业时间"设置，每 30 分钟一个开始时间，同一时段的预约数达到门店在用工位数即约满。下单时后端会再校验一次。
 
-`utils/format.js` 放金额、日期、状态等显示用的纯函数；`utils/store.js` 记住所选门店；`utils/ui.js` 统一错误提示。
+`utils/format.js` 放金额、日期、状态等显示用的纯函数；`utils/paging.js` 是列表分页加载；`utils/store.js` 记住所选门店；`utils/ui.js` 统一错误提示。
 
 ## 接口封装 `utils/api.js`
 
@@ -35,6 +38,9 @@ const pets = await api.listPets(storeId)                                   // �
 const pet = await api.createPet(storeId, { name: '豆豆', species: 2 })     // 1 狗 2 猫 9 其他
 const appt = await api.createAppointment({ storeId, petId, serviceOfferingId, scheduledStart: slots[0].start })
 const mine = await api.myAppointments(storeId)
+const card = await api.me(storeId)                                        // 会员卡
+const wallet = await api.ledger(storeId, 'wallet', 1)                      // 储值明细，'points' 为积分
+const orders = await api.orders(storeId, 1)                               // 消费记录
 await api.cancelAppointment(appt.id, storeId)
 ```
 
@@ -47,9 +53,13 @@ await api.cancelAppointment(appt.id, storeId)
 ## 测试
 
 ```bash
-node --test miniprogram/utils/api.test.js miniprogram/utils/format.test.js miniprogram/test/pages.test.js
+node --test miniprogram/utils/api.test.js miniprogram/utils/format.test.js miniprogram/test/pages.test.js miniprogram/test/member.test.js
 ```
 
 - `utils/api.test.js`：用假的 `wx` 对象验证请求头、登录流程、令牌失效后重新登录、错误处理。
 - `utils/format.test.js`：金额、北京时间日期、状态和宠物表单校验。
-- `test/pages.test.js`：`test/harness.js` 模拟 `Page()`、`setData`、本地存储、网络请求和跳转，在 Node 里跑四个页面的逻辑（选门店、加宠物、选时间、约满提示、取消预约等）。WXML 和样式要在微信开发者工具里看效果。
+- `test/pages.test.js`：`test/harness.js` 模拟 `Page()`、`setData`、本地存储、网络请求和跳转，在 Node 里跑页面逻辑（选门店、加宠物、选时间、约满提示、取消预约等）；`test/member.test.js` 覆盖会员卡、明细分页和消费记录。WXML 和样式要在微信开发者工具里看效果。
+
+## 已知限制
+
+小程序登录按 openid 建档，和到店登记的会员（按手机号）是两条记录：到店充值的老会员第一次用小程序时看到的是一张新卡。绑定手机号、合并会员还没有做。

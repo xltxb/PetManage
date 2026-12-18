@@ -618,7 +618,7 @@ unpaid(待结算) ──pay──▶ paid(已结算) ──refund──▶ refun
 `/settlements /settlements/{id}/pay /refund /payments`
 `/dashboard/summary /analytics/*`
 `/notifications /notification-templates /print-jobs /settings /integrations /audit-logs`
-小程序前缀 `/wx/*`：`/wx/stores /wx/service-offerings /wx/available-slots /wx/pets /wx/appointments(我的、新建) /wx/appointments/{id}/cancel /wx/profile`。
+小程序前缀 `/wx/*`：`/wx/stores /wx/service-offerings /wx/available-slots /wx/pets /wx/appointments(我的、新建) /wx/appointments/{id}/cancel /wx/me /wx/wallet-transactions /wx/points-transactions /wx/orders`。
 
 ---
 
@@ -676,7 +676,9 @@ type PaymentGateway interface {
 - 仅消费**已确认开放在线预约**的 service_offerings；时段由后端按工位空闲计算返回。
   - `GET /wx/available-slots?store_id&service_offering_id&date`：按门店"营业时间"设置（`store.business_hours`，默认 09:00–21:00）每 30 分钟一个开始时间，服务须在打烊前做完；同时段有效预约（pending/arrived/in_progress）达到门店在用工位数（至少 1）即约满；已过去的时间不可约。日期按北京时间。
   - 下单时后端再校验一次同样的规则：时间已过、不在营业时间返回 400，约满返回 422，防止并发抢同一时段时超订。
-  - 已实现页面（`miniprogram/`）：门店选择 → 服务列表 → 预约（选宠物或现场添加、选日期和时间）→ 我的预约（取消）。会员、消费记录、消息页待做。
+  - 已实现页面（`miniprogram/`）：门店选择 → 服务列表 → 预约（选宠物或现场添加、选日期和时间）→ 我的预约（取消）；我的会员（等级、折扣、升级进度、储值、积分、累计消费）→ 储值明细、积分明细、消费记录（结算单及明细，退款红冲单不单独列出）。消息页待做。
+  - 小程序只展示顾客自己的数据，不返回店内备注；手机号打码，只在小程序注册的顾客不显示占位手机号。
+  - 已知限制：小程序登录按 openid 建档，和到店登记的会员（按手机号）还是两条记录；绑定手机号合并会员待做。
 - 登录与绑定见 §7.1。所有接口走 `/wx/*`，请求头带 `X-Wx-AppId`（`wx.getAccountInfoSync().miniProgram.appId`）确定商户，`APP_ENV=prod` 时必填；鉴权用顾客维度 JWT（claims: `customer_id`、`tid`）。每个商户使用自己的小程序。
 - 不含支付与商城。
 

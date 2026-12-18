@@ -208,3 +208,62 @@ func writeError(c *gin.Context, err error) {
 	}
 	response.Error(c, apperr.Internal(err))
 }
+
+// customer reads the customer token, answering 401 when it is missing or bad.
+func (h *Handler) customer(c *gin.Context) (CustomerIdentity, bool) {
+	who, err := h.customerFromHeader(c)
+	if err != nil {
+		response.Error(c, apperr.Unauthorized("无效的小程序登录态"))
+		return CustomerIdentity{}, false
+	}
+	return who, true
+}
+
+func pageQuery(c *gin.Context) (int, int) {
+	page, _ := strconv.Atoi(c.Query("page"))
+	size, _ := strconv.Atoi(c.Query("page_size"))
+	return page, size
+}
+
+func (h *Handler) Me(c *gin.Context) {
+	who, ok := h.customer(c)
+	if !ok {
+		return
+	}
+	me, err := h.svc(c).Me(appIDHeader(c), who)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	response.Success(c, me)
+}
+
+func (h *Handler) ledger(kind string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		who, ok := h.customer(c)
+		if !ok {
+			return
+		}
+		page, size := pageQuery(c)
+		list, err := h.svc(c).Ledger(appIDHeader(c), who, kind, page, size)
+		if err != nil {
+			writeError(c, err)
+			return
+		}
+		response.Success(c, list)
+	}
+}
+
+func (h *Handler) Orders(c *gin.Context) {
+	who, ok := h.customer(c)
+	if !ok {
+		return
+	}
+	page, size := pageQuery(c)
+	list, err := h.svc(c).Orders(appIDHeader(c), who, page, size)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	response.Success(c, list)
+}

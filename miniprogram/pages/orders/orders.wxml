@@ -1,0 +1,24 @@
+<view class="wrap">
+  <view wx:if="{{!list.length && !loading && !error}}" class="empty">暂无消费记录</view>
+  <view wx:for="{{list}}" wx:key="id" class="card">
+    <view class="row">
+      <view class="title">{{item.store}} · {{item.type}}</view>
+      <view class="badge {{item.refunded ? 'badge-muted' : ''}}">{{item.status}}</view>
+    </view>
+    <view class="sub">{{item.when}}</view>
+    <view class="items">
+      <view wx:for="{{item.items}}" wx:for-item="line" wx:key="key" class="row line">
+        <text>{{line.name}}<text wx:if="{{line.quantity > 1}}" class="faint"> ×{{line.quantity}}</text></text>
+        <text>{{line.amount}}</text>
+      </view>
+    </view>
+    <view wx:if="{{item.discount}}" class="row sub"><text>会员优惠</text><text>-{{item.discount}}</text></view>
+    <view class="row total">
+      <text class="sub">{{item.methods}}</text>
+      <text>实付 <text class="price">{{item.paid}}</text></text>
+    </view>
+  </view>
+  <view wx:if="{{loading}}" class="faint" style="text-align: center; padding: 24rpx">加载中…</view>
+  <view wx:elif="{{error}}" class="error" style="text-align: center" bindtap="retry">{{error}}（点此重试）</view>
+  <view wx:elif="{{list.length && !hasMore}}" class="faint" style="text-align: center; padding: 24rpx; font-size: 24rpx">没有更多了</view>
+</view>

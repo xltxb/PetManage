@@ -1,0 +1,18 @@
+<view class="wrap">
+  <view wx:if="{{!list.length && !loading && !error}}" class="empty">暂无{{kind === 'points' ? '积分' : '储值'}}记录</view>
+  <view wx:if="{{list.length}}" class="card" style="padding: 0 28rpx">
+    <view wx:for="{{list}}" wx:key="id" class="entry row">
+      <view>
+        <view>{{item.label}}</view>
+        <view class="sub">{{item.when}}<text wx:if="{{item.store}}"> · {{item.store}}</text></view>
+      </view>
+      <view style="text-align: right">
+        <view class="amount {{item.plus ? 'plus' : ''}}">{{item.amount}}</view>
+        <view class="sub">余额 {{item.balance}}</view>
+      </view>
+    </view>
+  </view>
+  <view wx:if="{{loading}}" class="faint" style="text-align: center; padding: 24rpx">加载中…</view>
+  <view wx:elif="{{error}}" class="error" style="text-align: center" bindtap="retry">{{error}}（点此重试）</view>
+  <view wx:elif="{{list.length && !hasMore}}" class="faint" style="text-align: center; padding: 24rpx; font-size: 24rpx">没有更多了</view>
+</view>
