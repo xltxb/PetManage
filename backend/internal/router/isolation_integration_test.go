@@ -38,6 +38,10 @@ type isolationCase struct {
 	kind string
 	// oneStoreOnly: the route refuses the "all stores" scope by design.
 	oneStoreOnly bool
+	// ownTable: the route lists the caller's own stores or staff, whose IDs
+	// may equal victim IDs of other tables; instead every listed ID must be a
+	// row of this table outside the victim's tenant.
+	ownTable string
 }
 
 var isolationCases = map[string]isolationCase{
@@ -81,6 +85,15 @@ var isolationCases = map[string]isolationCase{
 	"PUT /api/v1/settings/:key":                  {path: "/api/v1/settings/isolation.marker", kind: "own", body: map[string]interface{}{"value": "乙方自己的值"}},
 	"GET /api/v1/integrations":                   {path: "/api/v1/integrations", kind: "read"},
 	"PUT /api/v1/integrations/:kind":             {path: "/api/v1/integrations/wechat_mini", kind: "own", body: map[string]interface{}{"app_id": "{ownAppID}", "secret": "attacker-secret"}},
+	"GET /api/v1/stores":                         {path: "/api/v1/stores", kind: "read", ownTable: "stores"},
+	"POST /api/v1/stores":                        {path: "/api/v1/stores", kind: "own", body: map[string]interface{}{"code": "B2", "name": "乙方新店"}},
+	"PUT /api/v1/stores/:id":                     {path: "/api/v1/stores/{store}", kind: "deny", body: map[string]interface{}{"name": "被改名", "status": 2}},
+	"GET /api/v1/roles":                          {path: "/api/v1/roles", kind: "read"},
+	"GET /api/v1/staff":                          {path: "/api/v1/staff", kind: "read", ownTable: "users"},
+	"POST /api/v1/staff":                         {path: "/api/v1/staff", kind: "deny", body: map[string]interface{}{"username": "intruder", "password": "intruder-pw", "roles": []interface{}{map[string]interface{}{"store_id": "{store}", "role": "super_admin"}}}},
+	"PUT /api/v1/staff/:id":                      {path: "/api/v1/staff/{user}", kind: "deny", body: map[string]interface{}{"display_name": "被改名", "status": 2}},
+	"PUT /api/v1/staff/:id/roles":                {path: "/api/v1/staff/{user}/roles", kind: "deny", body: map[string]interface{}{"roles": []interface{}{map[string]interface{}{"store_id": "{store}", "role": "staff"}}}},
+	"POST /api/v1/staff/:id/reset-password":      {path: "/api/v1/staff/{user}/reset-password", kind: "deny", body: map[string]interface{}{"password": "taken-over"}},
 	"GET /api/v1/settlements":                    {path: "/api/v1/settlements?page=1&page_size=100", kind: "read"},
 	"POST /api/v1/settlements":                   {path: "/api/v1/settlements", kind: "deny", body: map[string]interface{}{"customer_id": "{customer}", "biz_type": "retail", "items": []interface{}{map[string]interface{}{"source_type": "product", "source_id": "{product}", "name": "x", "unit_price": 1000, "quantity": 1}}}},
 	"POST /api/v1/settlements/:id/pay":           {path: "/api/v1/settlements/{settlement}/pay", kind: "deny", body: map[string]interface{}{"method": "cash", "amount": 1000}},
@@ -98,6 +111,7 @@ func skipIsolationRoute(path string) bool {
 
 func (v victimIDs) fill(s string) string {
 	r := strings.NewReplacer("{ownAppID}", fmt.Sprintf("wxB%d", v.customer),
+		"{store}", fmt.Sprint(testStoreID), "{user}", fmt.Sprint(testAdminID),
 		"{customer}", fmt.Sprint(v.customer), "{pet}", fmt.Sprint(v.pet),
 		"{product}", fmt.Sprint(v.product), "{station}", fmt.Sprint(v.station),
 		"{room}", fmt.Sprint(v.room), "{appt}", fmt.Sprint(v.appt),
@@ -189,6 +203,9 @@ func victimSnapshot(t *testing.T, e *testEnv, v victimIDs) string {
 	var parts []string
 	for _, q := range []string{
 		`SELECT row_to_json(x)::text FROM customers x WHERE id = ?`,
+		`SELECT row_to_json(x)::text FROM users x WHERE id = ?`,
+		`SELECT row_to_json(x)::text FROM stores x WHERE id = ?`,
+		`SELECT (SELECT string_agg(store_id || ':' || role_id, ',' ORDER BY store_id) FROM user_store_roles x WHERE user_id = ?)`,
 		`SELECT row_to_json(x)::text FROM pets x WHERE id = ?`,
 		`SELECT row_to_json(x)::text FROM products x WHERE id = ?`,
 		`SELECT row_to_json(x)::text FROM inventory x WHERE product_id = ?`,
@@ -200,7 +217,8 @@ func victimSnapshot(t *testing.T, e *testEnv, v victimIDs) string {
 		`SELECT value::text FROM system_settings WHERE tenant_id = 1 AND store_id IS NULL AND key = 'isolation.marker' AND ? > 0`,
 	} {
 		ids := map[string]int64{"customers": v.customer, "pets": v.pet, "products": v.product, "inventory": v.product,
-			"appointments": v.appt, "boarding_orders": v.boarding, "boarding_rooms": v.room, "settlements": v.settlement, "system_settings": 1, "tenant_integrations": 1}
+			"appointments": v.appt, "boarding_orders": v.boarding, "boarding_rooms": v.room, "settlements": v.settlement, "system_settings": 1, "tenant_integrations": 1,
+			"users": testAdminID, "stores": testStoreID, "user_store_roles": testAdminID}
 		var arg int64
 		for table, id := range ids {
 			if strings.Contains(q, " "+table+" ") {
@@ -370,7 +388,20 @@ func TestIntegrationTenantIsolation(t *testing.T) {
 					t.Errorf("%s [store %s]: victim's data returned: %s", key, scope, raw)
 				}
 			}
-			if why := leaks(string(raw), v); why != "" && ok {
+			if c.ownTable != "" {
+				if ok {
+					if strings.Contains(string(raw), victimMarker) {
+						t.Errorf("%s [store %s]: leaks victim marker text: %s", key, scope, raw)
+					}
+					items, _ := resp["data"].([]interface{})
+					for _, item := range items {
+						id := int64(item.(map[string]interface{})["id"].(float64))
+						if tenant := e.scalar(t, fmt.Sprintf(`SELECT tenant_id FROM %s WHERE id = ?`, c.ownTable), id); tenant == 1 {
+							t.Errorf("%s [store %s]: lists the victim's %s %d", key, scope, c.ownTable, id)
+						}
+					}
+				}
+			} else if why := leaks(string(raw), v); why != "" && ok {
 				t.Errorf("%s [store %s]: leaks %s: %s", key, scope, why, raw)
 			}
 		}
