@@ -20,6 +20,10 @@ type Repository interface {
 	// customer starts in.
 	FindEntryTier(tenantID int64) (int64, error)
 	CreateCustomer(c *member.Customer) error
+	SetUnionID(tenantID, customerID int64, unionID string) error
+	// AddSubscriptions records one more subscribe-message grant for each
+	// notification code (capped).
+	AddSubscriptions(tenantID, customerID int64, codes []string) error
 	ListBookableOfferings(tenantID, storeID int64) ([]ServiceOffering, error)
 	FindOffering(tenantID, id, storeID int64) (*ServiceOffering, error)
 	FindPetOwnerID(tenantID, petID int64) (int64, error)
@@ -313,7 +317,7 @@ func (r *repo) MergeCustomer(tenantID, fromID, intoID int64) error {
 			}
 		}
 		// Retire the mini-program account first: it holds the openid.
-		if err := tx.Exec(`UPDATE customers SET wechat_openid = NULL, phone = ?, wallet_balance = 0,
+		if err := tx.Exec(`UPDATE customers SET wechat_openid = NULL, wechat_unionid = NULL, phone = ?, wallet_balance = 0,
 				points_balance = 0, total_spend = 0, deleted_at = now(), updated_at = now(),
 				note = TRIM(COALESCE(note, '') || ?)
 			WHERE tenant_id = ? AND id = ?`,
@@ -335,10 +339,14 @@ func (r *repo) MergeCustomer(tenantID, fromID, intoID int64) error {
 		if tierID == 0 {
 			tierID = into.TierID
 		}
-		if err := tx.Exec(`UPDATE customers SET wechat_openid = ?, wallet_balance = ?, points_balance = ?,
-				total_spend = ?, tier_id = ?, last_visit_at = GREATEST(last_visit_at, ?), updated_at = now()
+		unionID := into.WechatUnionID
+		if from.WechatUnionID != "" {
+			unionID = from.WechatUnionID
+		}
+		if err := tx.Exec(`UPDATE customers SET wechat_openid = ?, wechat_unionid = NULLIF(?, ''), wallet_balance = ?,
+				points_balance = ?, total_spend = ?, tier_id = ?, last_visit_at = GREATEST(last_visit_at, ?), updated_at = now()
 			WHERE tenant_id = ? AND id = ?`,
-			from.WechatOpenID, wallet, points, spend, tierID, from.LastVisitAt, tenantID, intoID).Error; err != nil {
+			from.WechatOpenID, unionID, wallet, points, spend, tierID, from.LastVisitAt, tenantID, intoID).Error; err != nil {
 			return err
 		}
 
@@ -424,4 +432,25 @@ func (r *repo) MarkMessagesRead(tenantID, customerID int64, codes []string) erro
 	return r.db.Exec(`UPDATE notification_logs SET read_at = now()
 		WHERE tenant_id = ? AND customer_id = ? AND template_code IN ? AND read_at IS NULL`,
 		tenantID, customerID, codes).Error
+}
+
+func (r *repo) SetUnionID(tenantID, customerID int64, unionID string) error {
+	return r.db.Exec(`UPDATE customers SET wechat_unionid = ?, updated_at = now() WHERE tenant_id = ? AND id = ?`,
+		unionID, tenantID, customerID).Error
+}
+
+// maxGrants caps the stored subscribe grants per kind.
+const maxGrants = 20
+
+func (r *repo) AddSubscriptions(tenantID, customerID int64, codes []string) error {
+	for _, code := range codes {
+		if err := r.db.Exec(`INSERT INTO wx_subscriptions (tenant_id, customer_id, template_code, remaining)
+			VALUES (?, ?, ?, 1)
+			ON CONFLICT (tenant_id, customer_id, template_code)
+			DO UPDATE SET remaining = LEAST(wx_subscriptions.remaining + 1, ?), updated_at = now()`,
+			tenantID, customerID, code, maxGrants).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }

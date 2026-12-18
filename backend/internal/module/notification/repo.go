@@ -125,3 +125,68 @@ func (r *repo) FindVisitsDue(now time.Time, limit int) ([]VisitDue, error) {
 		ORDER BY a.scheduled_start, a.id LIMIT ?`, now, now, limit).Scan(&rows).Error
 	return rows, err
 }
+
+// --- delivery (cross-tenant; every statement names the row's tenant) ---
+
+// NewDeliveryRepository returns the data access for Deliverer.
+func NewDeliveryRepository(db *gorm.DB) DeliveryRepository {
+	return &repo{db: db}
+}
+
+func (r *repo) FindDueLogs(channel string, now time.Time, limit int) ([]NotificationLog, error) {
+	var logs []NotificationLog
+	err := r.db.Where("status = ? AND channel = ? AND (scheduled_at IS NULL OR scheduled_at <= ?)", StatusPending, channel, now).
+		Order("id").Limit(limit).Find(&logs).Error
+	return logs, err
+}
+
+func (r *repo) Recipient(tenantID, customerID int64) (Recipient, error) {
+	var to Recipient
+	err := r.db.Raw(`SELECT COALESCE(c.wechat_openid, '') AS mini_open_id,
+			COALESCE((SELECT f.openid FROM wechat_mp_followers f
+				WHERE f.tenant_id = c.tenant_id AND f.unionid = c.wechat_unionid AND f.subscribed
+				ORDER BY f.updated_at DESC LIMIT 1), '') AS follower_open_id
+		FROM customers c WHERE c.tenant_id = ? AND c.id = ? AND c.deleted_at IS NULL`,
+		tenantID, customerID).Scan(&to).Error
+	return to, err
+}
+
+func (r *repo) AppointmentInfo(tenantID, appointmentID int64) (AppointmentInfo, error) {
+	var info AppointmentInfo
+	err := r.db.Raw(`SELECT COALESCE(s.name, '') AS store_name, COALESCE(p.name, '') AS pet_name,
+			COALESCE((SELECT string_agg(ai.service_name, '、' ORDER BY ai.id) FROM appointment_items ai
+				WHERE ai.tenant_id = a.tenant_id AND ai.appointment_id = a.id), '') AS service_name,
+			a.scheduled_start AS start
+		FROM appointments a
+		LEFT JOIN stores s ON s.id = a.store_id AND s.tenant_id = a.tenant_id
+		LEFT JOIN pets p ON p.id = a.pet_id AND p.tenant_id = a.tenant_id
+		WHERE a.tenant_id = ? AND a.id = ?`, tenantID, appointmentID).Scan(&info).Error
+	return info, err
+}
+
+func (r *repo) TakeSubscription(tenantID, customerID int64, code string) (bool, error) {
+	res := r.db.Exec(`UPDATE wx_subscriptions SET remaining = remaining - 1, updated_at = now()
+		WHERE tenant_id = ? AND customer_id = ? AND template_code = ? AND remaining > 0`, tenantID, customerID, code)
+	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repo) ReturnSubscription(tenantID, customerID int64, code string) error {
+	return r.db.Exec(`UPDATE wx_subscriptions SET remaining = remaining + 1, updated_at = now()
+		WHERE tenant_id = ? AND customer_id = ? AND template_code = ?`, tenantID, customerID, code).Error
+}
+
+func (r *repo) MarkUnfollowed(tenantID int64, openID string) error {
+	return r.db.Exec(`UPDATE wechat_mp_followers SET subscribed = false, updated_at = now()
+		WHERE tenant_id = ? AND openid = ?`, tenantID, openID).Error
+}
+
+func (r *repo) FinishLog(tenantID, id int64, status, via, errMsg string, at time.Time) error {
+	return r.db.Exec(`UPDATE notification_logs SET status = ?, delivered_via = ?, error = ?,
+			sent_at = CASE WHEN ? = 'sent' THEN ? ELSE sent_at END
+		WHERE tenant_id = ? AND id = ?`, status, via, errMsg, status, at, tenantID, id).Error
+}
+
+func (r *repo) RetryLog(tenantID, id int64, retries int16, at time.Time, errMsg string) error {
+	return r.db.Exec(`UPDATE notification_logs SET retry_count = ?, scheduled_at = ?, error = ?
+		WHERE tenant_id = ? AND id = ?`, retries, at, errMsg, tenantID, id).Error
+}

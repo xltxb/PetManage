@@ -375,7 +375,9 @@ func TestCreateAppointmentSendsConfirmationNotification(t *testing.T) {
 	if appt.ScheduledEnd.Sub(start) != 90*time.Minute {
 		t.Fatalf("scheduled end = %s, want 90m after start", appt.ScheduledEnd)
 	}
-	if len(notifier.sent) != 1 || notifier.sent[0].TemplateCode != "appointment_confirmed" {
+	// In-app (the mini-program's 消息) and WeChat.
+	if len(notifier.sent) != 2 || notifier.sent[0].TemplateCode != "appointment_confirmed" ||
+		notifier.sent[0].Channel != "inapp" || notifier.sent[1].Channel != "wechat_mp" {
 		t.Fatalf("sent notifications = %#v", notifier.sent)
 	}
 }
@@ -786,7 +788,7 @@ func TestListAndSlotsOnlySeeOwnTenant(t *testing.T) {
 		Items: []CreateAppointmentItem{{ServiceOfferingID: 1}}}); err != nil {
 		t.Fatalf("Create error = %v", err)
 	}
-	if len(notifier.sent) != 1 || notifier.sent[0].TenantID != 1 {
+	if len(notifier.sent) != 2 || notifier.sent[0].TenantID != 1 || notifier.sent[1].TenantID != 1 {
 		t.Fatalf("notification = %+v, want TenantID 1", notifier.sent)
 	}
 }

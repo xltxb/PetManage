@@ -25,6 +25,17 @@ func (fakeIntegrations) TenantByAppID(kind, appID string) (int64, error) {
 	return 0, apperr.NotFound("小程序未登记")
 }
 
+func (fakeIntegrations) Extra(tenantID int64, kind string) (map[string]string, error) {
+	if tenantID == 1 && kind == kindWechatMini {
+		return map[string]string{
+			"tpl.appointment_confirmed": "TPL-CONF", "data.appointment_confirmed": "thing1={serviceName}",
+			"tpl.visit_reminder": "TPL-VISIT", "data.visit_reminder": "thing1={petName};time2={time}",
+			"tpl.vaccine_due": "TPL-NODATA", // no fields: not usable
+		}, nil
+	}
+	return map[string]string{}, nil
+}
+
 func (fakeIntegrations) Credentials(tenantID int64, kind string) (string, string, bool, error) {
 	if tenantID == 1 {
 		return "wxA", "secretA", true, nil
@@ -33,16 +44,17 @@ func (fakeIntegrations) Credentials(tenantID int64, kind string) (string, string
 }
 
 type fakeExchanger struct {
-	calls   []string
-	openIDs map[string]string
+	calls    []string
+	openIDs  map[string]string
+	unionIDs map[string]string
 }
 
-func (f *fakeExchanger) Exchange(appID, secret, code string) (string, error) {
+func (f *fakeExchanger) Exchange(appID, secret, code string) (Session, error) {
 	f.calls = append(f.calls, appID+"/"+secret+"/"+code)
 	if id, ok := f.openIDs[code]; ok {
-		return id, nil
+		return Session{OpenID: id, UnionID: f.unionIDs[code]}, nil
 	}
-	return "", errors.New("invalid code")
+	return Session{}, errors.New("invalid code")
 }
 
 func errCode(err error) int {
@@ -138,8 +150,8 @@ func TestHTTPExchanger(t *testing.T) {
 	}))
 	defer srv.Close()
 	ex := NewHTTPExchanger(srv.URL)
-	if id, err := ex.Exchange("wxA", "s", "good"); err != nil || id != "oABC" {
-		t.Fatalf("good code: %q %v", id, err)
+	if sess, err := ex.Exchange("wxA", "s", "good"); err != nil || sess.OpenID != "oABC" {
+		t.Fatalf("good code: %+v %v", sess, err)
 	}
 	if _, err := ex.Exchange("wxA", "s", "bad"); err == nil {
 		t.Fatal("bad code accepted")

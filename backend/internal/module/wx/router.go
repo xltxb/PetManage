@@ -22,5 +22,7 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, idem, loginLimit gin.Handler
 		wx.GET("/messages", h.Messages)
 		wx.GET("/messages/unread-count", h.UnreadMessages)
 		wx.POST("/messages/read", h.ReadMessages)
+		wx.GET("/subscribe-templates", h.SubscribeTemplates)
+		wx.POST("/subscriptions", h.Subscribe)
 	}
 }

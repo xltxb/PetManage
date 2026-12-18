@@ -176,17 +176,21 @@ func (s *Service) Create(tenantID int64, req CreateAppointmentRequest) (*Appoint
 	}
 
 	if s.notifier != nil && a.CustomerID != nil {
-		_ = s.notifier.Send(notification.SendRequest{
-			TenantID:     tenantID,
-			StoreID:      a.StoreID,
-			CustomerID:   *a.CustomerID,
-			TemplateCode: "appointment_confirmed",
-			Channel:      notification.ChannelInApp,
-			Payload: map[string]string{
-				"appointment_id": strconv.FormatInt(a.ID, 10),
-				"start_at":       a.ScheduledStart.Format(time.RFC3339),
-			},
-		})
+		// In the mini-program's 消息, and by WeChat (official account, or a
+		// mini-program subscribe message) when that is set up.
+		for _, channel := range []string{notification.ChannelInApp, notification.ChannelWechatMp} {
+			_ = s.notifier.Send(notification.SendRequest{
+				TenantID:     tenantID,
+				StoreID:      a.StoreID,
+				CustomerID:   *a.CustomerID,
+				TemplateCode: "appointment_confirmed",
+				Channel:      channel,
+				Payload: map[string]string{
+					"appointment_id": strconv.FormatInt(a.ID, 10),
+					"start_at":       a.ScheduledStart.Format(time.RFC3339),
+				},
+			})
+		}
 	}
 
 	return a, nil

@@ -54,12 +54,20 @@ await api.cancelAppointment(appt.id, storeId)
 ## 测试
 
 ```bash
-node --test miniprogram/utils/api.test.js miniprogram/utils/format.test.js miniprogram/test/pages.test.js miniprogram/test/member.test.js miniprogram/test/messages.test.js
+node --test miniprogram/utils/api.test.js miniprogram/utils/format.test.js miniprogram/test/pages.test.js miniprogram/test/member.test.js miniprogram/test/messages.test.js miniprogram/test/subscribe.test.js
 ```
 
 - `utils/api.test.js`：用假的 `wx` 对象验证请求头、登录流程、令牌失效后重新登录、错误处理。
 - `utils/format.test.js`：金额、北京时间日期、状态和宠物表单校验。
 - `test/pages.test.js`：`test/harness.js` 模拟 `Page()`、`setData`、本地存储、网络请求和跳转，在 Node 里跑页面逻辑（选门店、加宠物、选时间、约满提示、取消预约等）；`test/member.test.js` 覆盖会员卡、明细分页和消费记录；`test/messages.test.js` 覆盖消息列表、标为已读和 tab 角标。WXML 和样式要在微信开发者工具里看效果。
+
+## 微信通知（订阅消息）
+
+商户在后台"第三方配置 → 微信小程序 → 消息模板"里填了订阅消息模板后：
+
+- 提交预约时会弹出订阅授权（预约成功、到店提醒），同意的记录到后端（`utils/subscribe.js`）。`wx.requestSubscribeMessage` 只能由点击直接触发，所以模板 ID 在进入页面时就先取好。
+- 会员页出现"开启疫苗到期微信提醒"。
+- 每次同意只能收一条。关注了商户公众号的顾客优先收公众号模板消息，不占订阅授权；两者都没有时，通知只出现在消息页。
 
 ## 绑定手机号与会员合并
 

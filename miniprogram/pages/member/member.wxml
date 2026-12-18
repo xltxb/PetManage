@@ -48,6 +48,9 @@
     </view>
 
     <view class="card menu">
+      <view wx:if="{{canRemindVaccine}}" class="menu-row row" bindtap="remindVaccine">
+        <text>开启疫苗到期微信提醒</text><text class="faint">›</text>
+      </view>
       <view class="menu-row row" data-url="/pages/orders/orders" bindtap="open">
         <text>消费记录</text><text class="faint">›</text>
       </view>

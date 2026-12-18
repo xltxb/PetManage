@@ -560,6 +560,69 @@ paths:
         '200':
           description: '{ count }'
 
+  /wx/subscribe-templates:
+    get:
+      tags: [wx (顾客小程序)]
+      security: []
+      summary: 商户配置的小程序订阅消息模板
+      description: 返回 { 通知代码: 模板 ID }，只含配置了模板 ID 和字段对应的通知，供 wx.requestSubscribeMessage 使用。
+      parameters:
+        - $ref: '#/components/parameters/WxAppId'
+        - { in: query, name: store_id, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: '{ appointment_confirmed?, visit_reminder?, vaccine_due? }'
+
+  /wx/subscriptions:
+    post:
+      tags: [wx (顾客小程序)]
+      summary: 记录顾客同意的订阅消息
+      description: accepted 为 wx.requestSubscribeMessage 返回 accept 的模板 ID；每个记一次授权（可发一条），不属于本商户的模板 ID 忽略。
+      parameters: [{ $ref: '#/components/parameters/WxAppId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [store_id]
+              properties:
+                store_id: { type: integer }
+                accepted: { type: array, items: { type: string } }
+      responses:
+        '200':
+          description: '{ recorded }'
+
+  /wechat-mp/{tenant_code}/events:
+    get:
+      tags: [wechat-mp (公众号服务器回调)]
+      security: []
+      summary: 公众号服务器地址校验（原样返回 echostr）
+      description: signature = sha1(按字典序拼接的 token、timestamp、nonce)，token 为商户在第三方配置里填写的服务器令牌。
+      parameters:
+        - { in: path, name: tenant_code, required: true, schema: { type: string } }
+        - { in: query, name: signature, required: true, schema: { type: string } }
+        - { in: query, name: timestamp, required: true, schema: { type: string } }
+        - { in: query, name: nonce, required: true, schema: { type: string } }
+        - { in: query, name: echostr, required: true, schema: { type: string } }
+      responses:
+        '200': { description: echostr }
+        '403': { description: 签名不符 }
+        '404': { description: 商户不存在 }
+    post:
+      tags: [wechat-mp (公众号服务器回调)]
+      security: []
+      summary: 公众号事件（关注、取关）
+      description: XML 消息（明文或兼容模式）。subscribe 记录粉丝及其 UnionID，unsubscribe 标记取关；其他消息忽略。成功返回 success。
+      parameters:
+        - { in: path, name: tenant_code, required: true, schema: { type: string } }
+        - { in: query, name: signature, required: true, schema: { type: string } }
+        - { in: query, name: timestamp, required: true, schema: { type: string } }
+        - { in: query, name: nonce, required: true, schema: { type: string } }
+      responses:
+        '200': { description: success }
+        '403': { description: 签名不符 }
+
   /wx/messages/read:
     post:
       tags: [wx (顾客小程序)]

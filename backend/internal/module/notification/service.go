@@ -3,7 +3,6 @@ package notification
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -81,10 +80,14 @@ func (s *Service) Send(req SendRequest) error {
 		payloadJSON = string(data)
 	}
 
-	// Determine status based on channel availability
+	// Determine status based on channel availability. WeChat messages are
+	// queued for the Deliverer, which sends them in the background.
 	status := StatusSent
-	if !s.isChannelEnabled(req.TenantID, req.Channel) {
+	switch {
+	case !s.isChannelEnabled(req.TenantID, req.Channel):
 		status = StatusSkipped
+	case req.Channel == ChannelWechatMp:
+		status = StatusPending
 	}
 
 	// Render content if template exists
@@ -107,7 +110,7 @@ func (s *Service) Send(req SendRequest) error {
 		Channel:      req.Channel,
 		Payload:      payloadJSON,
 		Status:       status,
-		SentAt:       &now,
+		SentAt:       sentAt(status, now),
 		ScheduledAt:  req.ScheduledAt,
 	}
 
@@ -214,7 +217,7 @@ func (s *Service) visitPayload(row VisitDue) map[string]string {
 		"petName":        row.PetName,
 		"storeName":      row.StoreName,
 		"serviceName":    row.ServiceName,
-		"time":           fmt.Sprintf("%d月%d日 %s %s", t.Month(), t.Day(), weekdays[t.Weekday()], t.Format("15:04")),
+		"time":           formatTime(t),
 	}
 }
 
@@ -225,7 +228,9 @@ func (s *Service) isChannelEnabled(tenantID int64, channel string) bool {
 	case ChannelSMS:
 		return s.smsEnabled && s.tenantConfigured(tenantID, "sms")
 	case ChannelWechatMp:
-		return s.wxEnabled && s.tenantConfigured(tenantID, "wechat_mp")
+		// Sent by the official account, or else as a mini-program
+		// subscribe message: either app will do.
+		return s.wxEnabled && (s.tenantConfigured(tenantID, KindWechatMp) || s.tenantConfigured(tenantID, KindWechatMini))
 	default:
 		return false
 	}
@@ -244,4 +249,11 @@ func RenderTemplate(template string, payload map[string]string) string {
 		result = strings.ReplaceAll(result, "{"+key+"}", value)
 	}
 	return result
+}
+
+func sentAt(status string, now time.Time) *time.Time {
+	if status == StatusPending {
+		return nil
+	}
+	return &now
 }

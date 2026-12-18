@@ -2,6 +2,7 @@ const api = require('../../utils/api')
 const { money, dayTabs, SPECIES, speciesLabel, petError } = require('../../utils/format')
 const { pickedStore } = require('../../utils/store')
 const { errorText, toast } = require('../../utils/ui')
+const subscribe = require('../../utils/subscribe')
 
 const DAYS_AHEAD = 7
 
@@ -40,7 +41,7 @@ Page({
     }
     const days = dayTabs(Date.now(), DAYS_AHEAD)
     this.setData({ store, offering, days, date: days[0].date })
-    return Promise.all([this.loadPets(), this.loadSlots()])
+    return Promise.all([this.loadPets(), this.loadSlots(), subscribe.loadTemplates(store.id)])
   },
 
   // ---- pets
@@ -141,7 +142,10 @@ Page({
       return
     }
     this.setData({ submitting: true })
+    // Ask before any await: WeChat allows the prompt only from the tap.
+    const allowed = subscribe.request(store.id, ['appointment_confirmed', 'visit_reminder'])
     try {
+      await allowed
       await api.createAppointment({ storeId: store.id, petId, serviceOfferingId: offering.id, scheduledStart: start })
       wx.showToast({ title: '预约成功', icon: 'success' })
       wx.switchTab({ url: '/pages/my/my' })

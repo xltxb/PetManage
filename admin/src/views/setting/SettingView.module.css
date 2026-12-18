@@ -138,3 +138,33 @@
   border-bottom: 0;
   padding-bottom: 0;
 }
+
+.templates {
+  border-top: 1px dashed var(--color-line);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.templates summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-ink-soft);
+}
+
+.templates[open] summary {
+  margin-bottom: 4px;
+}
+
+.templates textarea {
+  resize: vertical;
+  min-height: 64px;
+  font-size: 12px;
+}
+
+.templateRow {
+  padding-top: 10px;
+  border-top: 1px solid var(--color-line);
+}

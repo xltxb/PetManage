@@ -50,6 +50,9 @@ func WithTenantBinder(bind func(tenantID int64) error) Option {
 type Integrations interface {
 	TenantByAppID(kind, appID string) (int64, error)
 	Credentials(tenantID int64, kind string) (appID, secret string, ok bool, err error)
+	// Extra is the integration's non-secret settings, such as the
+	// subscribe-message template IDs.
+	Extra(tenantID int64, kind string) (map[string]string, error)
 }
 
 // kindWechatMini matches integration.KindWechatMini.
@@ -175,29 +178,29 @@ func (s *Service) liveCustomer(tenantID int64, who CustomerIdentity) error {
 	return nil
 }
 
-// openID exchanges the login code with WeChat using the tenant's own
+// session exchanges the login code with WeChat using the tenant's own
 // AppID and AppSecret.
-func (s *Service) openID(tenantID int64, code string) (string, error) {
+func (s *Service) session(tenantID int64, code string) (Session, error) {
 	if s.integrations != nil {
 		appID, secret, ok, err := s.integrations.Credentials(tenantID, kindWechatMini)
 		if err != nil {
-			return "", apperr.Internal(err)
+			return Session{}, apperr.Internal(err)
 		}
 		if ok {
 			if s.exchanger == nil {
-				return "", apperr.Internal(errors.New("wx: session exchanger not configured"))
+				return Session{}, apperr.Internal(errors.New("wx: session exchanger not configured"))
 			}
-			openID, err := s.exchanger.Exchange(appID, secret, code)
+			sess, err := s.exchanger.Exchange(appID, secret, code)
 			if err != nil {
-				return "", apperr.Unauthorized("微信登录失败，请重试")
+				return Session{}, apperr.Unauthorized("微信登录失败，请重试")
 			}
-			return openID, nil
+			return sess, nil
 		}
 	}
 	if s.devLogin {
-		return code, nil
+		return Session{OpenID: code}, nil
 	}
-	return "", apperr.BadRequest("商户未配置小程序，无法登录")
+	return Session{}, apperr.BadRequest("商户未配置小程序，无法登录")
 }
 
 // Login signs a mini-program user in: the tenant comes from the AppID, the
@@ -207,10 +210,11 @@ func (s *Service) Login(appID string, req LoginRequest) (*LoginResponse, error) 
 	if err != nil {
 		return nil, err
 	}
-	openID, err := s.openID(tenantID, req.Code)
+	sess, err := s.session(tenantID, req.Code)
 	if err != nil {
 		return nil, err
 	}
+	openID := sess.OpenID
 	customer, err := s.repo.FindCustomerByOpenID(tenantID, openID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		// customers.tier_id references membership_tiers, so a new customer
@@ -226,6 +230,7 @@ func (s *Service) Login(appID string, req LoginRequest) (*LoginResponse, error) 
 			Phone:           wxPhone(openID),
 			Source:          2,
 			WechatOpenID:    openID,
+			WechatUnionID:   sess.UnionID,
 			RegisterStoreID: &req.StoreID,
 		}
 		if err := s.repo.CreateCustomer(customer); err != nil {
@@ -233,6 +238,11 @@ func (s *Service) Login(appID string, req LoginRequest) (*LoginResponse, error) 
 		}
 	} else if err != nil {
 		return nil, apperr.Internal(err)
+	} else if sess.UnionID != "" && customer.WechatUnionID != sess.UnionID {
+		// Known from now on: official-account followers are matched by it.
+		if err := s.repo.SetUnionID(tenantID, customer.ID, sess.UnionID); err != nil {
+			return nil, apperr.Internal(err)
+		}
 	}
 
 	token, err := s.issueCustomerToken(tenantID, customer.ID)

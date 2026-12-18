@@ -31,6 +31,7 @@ type fakeRepo struct {
 	merged       [][2]int64
 	phoneTaken   bool
 	strict       bool
+	grants       map[string]int
 	messages     []messageRow
 	messageCall  []interface{}
 }
@@ -220,6 +221,25 @@ func (f *fakeRepo) FindEntryTier(tenantID int64) (int64, error) {
 		return 0, gorm.ErrRecordNotFound
 	}
 	return tenantID * 10, nil // tier 10 in tenant 1, tier 20 in tenant 2
+}
+
+func (f *fakeRepo) AddSubscriptions(tenantID, customerID int64, codes []string) error {
+	if f.grants == nil {
+		f.grants = map[string]int{}
+	}
+	for _, c := range codes {
+		f.grants[fmt.Sprintf("%d/%d/%s", tenantID, customerID, c)]++
+	}
+	return nil
+}
+
+func (f *fakeRepo) SetUnionID(tenantID, customerID int64, unionID string) error {
+	c, err := f.FindCustomer(tenantID, customerID)
+	if err != nil {
+		return err
+	}
+	c.WechatUnionID = unionID
+	return nil
 }
 
 func (f *fakeRepo) CreateCustomer(c *member.Customer) error {

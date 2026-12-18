@@ -60,12 +60,88 @@ export function secretPlaceholder(secretSet: boolean, secretLabel: string) {
   return secretSet ? '已设置，留空则不修改' : `请输入 ${secretLabel}`
 }
 
+/** The notifications a WeChat template can carry, in display order. */
+export const messageCodes: { code: string; label: string }[] = [
+  { code: 'appointment_confirmed', label: '预约成功' },
+  { code: 'visit_reminder', label: '到店提醒' },
+  { code: 'vaccine_due', label: '疫苗到期' },
+]
+
+/** Placeholders a template field value may use. */
+export const messagePlaceholders = ['{petName}', '{storeName}', '{serviceName}', '{time}', '{vaccineName}', '{dueDate}']
+
+/** A message template: its ID and field lines ("thing1={petName}"). */
+export interface TemplateForm {
+  id: string
+  data: string
+}
+
+export interface IntegrationForm {
+  app_id: string
+  secret: string
+  provider: string
+  sign: string
+  /** The official account's server token (wechat_mp). */
+  token: string
+  templates: Record<string, TemplateForm>
+}
+
+export function emptyIntegrationForm(): IntegrationForm {
+  const templates: Record<string, TemplateForm> = {}
+  for (const { code } of messageCodes) templates[code] = { id: '', data: '' }
+  return { app_id: '', secret: '', provider: '', sign: '', token: '', templates }
+}
+
+/** The editable fields of a saved item; the secret is write-only and always starts empty. */
+export function integrationForm(item: Pick<Integration, 'app_id' | 'extra'>): IntegrationForm {
+  const extra = item.extra || {}
+  const form = emptyIntegrationForm()
+  form.app_id = item.app_id || ''
+  form.provider = extra.provider || ''
+  form.sign = extra.sign || ''
+  form.token = extra.server_token || ''
+  for (const { code } of messageCodes) {
+    form.templates[code] = { id: extra[`tpl.${code}`] || '', data: (extra[`data.${code}`] || '').replace(/;/g, '\n') }
+  }
+  return form
+}
+
+/** Template field lines must read "field=value". Returns the first problem, or ''. */
+export function templateError(form: IntegrationForm) {
+  for (const { code, label } of messageCodes) {
+    const t = form.templates[code]
+    const lines = t.data.split('\n').map((l) => l.trim()).filter(Boolean)
+    if (t.id.trim() && lines.length === 0) return `${label}：填了模板 ID，请填写字段对应`
+    if (!t.id.trim() && lines.length > 0) return `${label}：请填写模板 ID`
+    const bad = lines.find((l) => !/^[A-Za-z_][A-Za-z0-9_]*\s*=/.test(l))
+    if (bad) return `${label}：「${bad}」应为 字段名=内容，如 thing1={petName}`
+  }
+  return ''
+}
+
 /** The PUT body for one kind: the secret only when typed (empty keeps the stored one). */
-export function integrationPayload(kind: IntegrationKind, form: { app_id: string; secret: string; provider: string; sign: string }) {
+export function integrationPayload(kind: IntegrationKind, form: Omit<IntegrationForm, 'token' | 'templates'> & Partial<Pick<IntegrationForm, 'token' | 'templates'>>) {
   const body: { app_id: string; secret?: string; extra?: Record<string, string> } = { app_id: form.app_id.trim() }
   if (form.secret !== '') body.secret = form.secret
   if (kind === 'sms') body.extra = { provider: form.provider.trim(), sign: form.sign.trim() }
+  if (kind === 'wechat_mini' || kind === 'wechat_mp') {
+    // The whole extra is replaced on save, so send every setting.
+    const extra: Record<string, string> = {}
+    if (kind === 'wechat_mp' && form.token?.trim()) extra.server_token = form.token.trim()
+    for (const { code } of messageCodes) {
+      const t = form.templates?.[code]
+      if (!t || !t.id.trim()) continue
+      extra[`tpl.${code}`] = t.id.trim()
+      extra[`data.${code}`] = t.data.split('\n').map((l) => l.trim()).filter(Boolean).join('\n')
+    }
+    body.extra = extra
+  }
   return body
+}
+
+/** Where the official account's server configuration must point. */
+export function callbackURL(origin: string, tenantCode: string) {
+  return `${origin.replace(/\/+$/, '')}/api/v1/wechat-mp/${encodeURIComponent(tenantCode)}/events`
 }
 
 // ---------- Platform console ----------

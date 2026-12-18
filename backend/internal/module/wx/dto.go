@@ -166,3 +166,10 @@ type messageRow struct {
 	PetName        string
 	ServiceName    string
 }
+
+// SubscribeRequest lists the template IDs wx.requestSubscribeMessage
+// answered "accept" for.
+type SubscribeRequest struct {
+	StoreID  int64    `json:"store_id" binding:"required"`
+	Accepted []string `json:"accepted"`
+}

@@ -324,3 +324,34 @@ func (h *Handler) ReadMessages(c *gin.Context) {
 	}
 	response.Success(c, nil)
 }
+
+func (h *Handler) SubscribeTemplates(c *gin.Context) {
+	storeID, ok := storeIDQuery(c)
+	if !ok {
+		return
+	}
+	out, err := h.svc(c).SubscribeTemplates(appIDHeader(c), storeID)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	response.Success(c, out)
+}
+
+func (h *Handler) Subscribe(c *gin.Context) {
+	who, ok := h.customer(c)
+	if !ok {
+		return
+	}
+	var req SubscribeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, apperr.BadRequest("请提供 store_id"))
+		return
+	}
+	n, err := h.svc(c).Subscribe(appIDHeader(c), who, req)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	response.Success(c, gin.H{"recorded": n})
+}

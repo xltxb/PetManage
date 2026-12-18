@@ -32,6 +32,7 @@ type NotificationLog struct {
 	ScheduledAt  *time.Time `json:"scheduled_at"`
 	SentAt       *time.Time `json:"sent_at"`
 	CreatedAt    time.Time  `json:"created_at"`
+	DeliveredVia string     `gorm:"size:8" json:"delivered_via"`
 }
 
 func (NotificationLog) TableName() string { return "notification_logs" }
@@ -67,6 +68,12 @@ const (
 	StatusSent    = "sent"
 	StatusFailed  = "failed"
 	StatusSkipped = "skipped"
+)
+
+// Integration kinds (integration.KindWechatMini / KindWechatMp).
+const (
+	KindWechatMini = "wechat_mini"
+	KindWechatMp   = "wechat_mp"
 )
 
 // Channels

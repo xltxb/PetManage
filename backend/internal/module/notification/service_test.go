@@ -263,8 +263,9 @@ func TestScanVaccineDueSendsWechatWhenEnabled(t *testing.T) {
 	for _, log := range repo.logs {
 		if log.TemplateCode == "vaccine_due" && log.Channel == ChannelWechatMp {
 			foundWechat = true
-			if log.Status != StatusSent {
-				t.Fatalf("wechat log status = %q, want %q", log.Status, StatusSent)
+			// Queued for the Deliverer, which sends WeChat messages.
+			if log.Status != StatusPending || log.SentAt != nil {
+				t.Fatalf("wechat log status = %q (sent_at %v), want %q", log.Status, log.SentAt, StatusPending)
 			}
 		}
 	}

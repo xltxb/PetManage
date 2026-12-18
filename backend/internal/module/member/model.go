@@ -15,6 +15,7 @@ type Customer struct {
 	TotalSpend      int64      `json:"total_spend"`
 	Source          int16      `json:"source"`
 	WechatOpenID    string     `gorm:"column:wechat_openid;size:64" json:"-"`
+	WechatUnionID   string     `gorm:"column:wechat_unionid;size:64" json:"-"`
 	RegisterStoreID *int64     `json:"register_store_id"`
 	LastVisitAt     *time.Time `json:"last_visit_at"`
 	Note            string     `gorm:"type:text" json:"note"`
