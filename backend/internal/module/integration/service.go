@@ -183,3 +183,23 @@ func (s *Service) ImportFromEnv(tenantCode string, creds []EnvCredentials) ([]st
 	}
 	return done, nil
 }
+
+// Extra returns the tenant's non-secret settings for kind (empty when
+// unset), such as message template IDs.
+func (s *Service) Extra(tenantID int64, kind string) (map[string]string, error) {
+	out := map[string]string{}
+	row, err := s.repo.Get(tenantID, kind)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(row.Extra), &out)
+	return out, nil
+}
+
+// TenantByCode finds a tenant by its code (gorm.ErrRecordNotFound if none).
+func (s *Service) TenantByCode(code string) (int64, error) {
+	return s.repo.FindTenantIDByCode(code)
+}

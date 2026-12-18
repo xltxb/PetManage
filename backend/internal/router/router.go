@@ -24,9 +24,11 @@ import (
 	"pawprint/backend/internal/module/platform"
 	"pawprint/backend/internal/module/setting"
 	"pawprint/backend/internal/module/settlement"
+	"pawprint/backend/internal/module/wechatmp"
 	"pawprint/backend/internal/module/wx"
 	"pawprint/backend/internal/pkg/dbscope"
 	"pawprint/backend/internal/pkg/secretbox"
+	"pawprint/backend/internal/pkg/wechat"
 )
 
 func Setup(db *gorm.DB, cfg *config.Config) *gin.Engine {
@@ -130,6 +132,11 @@ func Setup(db *gorm.DB, cfg *config.Config) *gin.Engine {
 			wx.WithTenantBinder(func(tenantID int64) error { return dbscope.SetTenant(conn, tenantID) }),
 		)
 	}), idem, loginLimit)
+
+	// The official accounts' server callbacks (follow / unfollow events).
+	// The tenant comes from the URL; the request is signed with the
+	// tenant's server token.
+	wechatmp.RegisterRoutes(v1.Group("", dbscope.Unbound(db)), integrationSvc, integrationSvc, wechat.New(cfg.WechatAPIBase))
 
 	return r
 }

@@ -104,11 +104,13 @@ var isolationCases = map[string]isolationCase{
 }
 
 // Routes checked elsewhere: login and token routes (tenant_integration_test.go)
-// and the mini-program, which is not a staff API (TestIntegrationWxTenants).
+// the mini-program, which is not a staff API (TestIntegrationWxTenants), and
+// the official accounts' signed callbacks (TestIntegrationWechatNotifications).
 func skipIsolationRoute(path string) bool {
 	return !strings.HasPrefix(path, "/api/v1/") ||
 		strings.HasPrefix(path, "/api/v1/auth/") ||
-		strings.HasPrefix(path, "/api/v1/wx/")
+		strings.HasPrefix(path, "/api/v1/wx/") ||
+		strings.HasPrefix(path, "/api/v1/wechat-mp/")
 }
 
 func (v victimIDs) fill(s string) string {

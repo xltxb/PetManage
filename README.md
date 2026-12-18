@@ -94,8 +94,10 @@ JWT_REFRESH_SECRET=change-me-refresh-secret
 JWT_ACCESS_TTL=2h
 JWT_REFRESH_TTL=720h
 DEFAULT_TIMEZONE=Asia/Shanghai
-# 到店提醒、疫苗到期定时扫描（每 10 分钟）；多台服务器都开着也只有一台在扫
+# 定时任务：到店提醒和疫苗到期扫描（每 10 分钟）、微信通知发送（每 30 秒）、公众号粉丝同步（每 12 小时）；多台服务器都开着也只有一台在跑
 SCHEDULER_ENABLED=true
+# 开启后，商户在后台配好公众号或小程序的消息模板即可收到微信通知
+FEATURE_WECHAT_ENABLED=false
 # 登录时没填商户编码就用这个商户；不设置时为迁移 000004 建的 default，设为 none 则必须填写
 DEFAULT_TENANT_CODE=default
 # 加密各商户微信、短信密钥的主密钥：32 字节，base64 或 hex，例如 openssl rand -base64 32 生成
@@ -122,6 +124,7 @@ psql "$DB_DSN" -f backend/migrations/000005_tenant_id_required.up.sql
 psql "$DB_DSN" -f backend/migrations/000006_row_level_security.up.sql
 psql "$DB_DSN" -f backend/migrations/000007_unique_mini_program_appid.up.sql
 psql "$DB_DSN" -f backend/migrations/000008_notification_read_at.up.sql
+psql "$DB_DSN" -f backend/migrations/000009_wechat_notifications.up.sql
 ```
 
 迁移 000006 为业务表开启了数据库行级安全（RLS）：每个连接只能看到、写入自己商户的数据。**超级用户和带 BYPASSRLS 的角色不受 RLS 约束**，而 Docker 官方镜像里 `POSTGRES_USER` 建的账号正是超级用户。所以迁移用上面的账号执行，服务改用一个普通角色连接：

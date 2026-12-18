@@ -639,8 +639,24 @@ unpaid(待结算) ──pay──▶ paid(已结算) ──refund──▶ refun
 | `stock_low` | 库存≤安全库存 | inapp（仅店员） |
 
 ### 10.2 发送流程
-- 触发 → 写 `notification_logs(status=pending, scheduled_at)` → 异步 worker 取出 → 按 `FEATURE_SMS_ENABLED/FEATURE_WECHAT_ENABLED` 决定是否真实发送 → 更新 status(sent/failed)+重试（最多3次，指数退避）。
-- 渠道未启用时：inapp 始终生效；sms/wechat_mp 需全局开关打开**且**该商户在第三方配置中配好了对应账号，否则记 `status=skipped`。
+- 触发 → 写 `notification_logs`：inapp 直接 sent；渠道未开（全局开关关闭或商户未配置）记 skipped；wechat_mp 在 `FEATURE_WECHAT_ENABLED=true` 且商户配置了公众号**或**小程序时记 pending，交给发送任务。
+- 短信的真实发送尚未接入（P1），sms 日志目前只记录。
+
+### 10.2.1 微信通知（wechat_mp 渠道，已实现）
+- **发送任务**（`internal/jobs`，每 30 秒，advisory lock 7241002）：取 pending、到期（`scheduled_at` 为空或已到）的 wechat_mp 日志，按顺序尝试：
+  1. **公众号模板消息**：顾客的 UnionID 能对上一个仍关注的公众号粉丝，且商户为该通知配置了公众号模板 → `cgi-bin/message/template/send`，带小程序跳转 `pages/messages/messages?id=<日志 id>`。返回 43004（已取关）时把粉丝标为取关，继续第 2 步。
+  2. **小程序订阅消息**：商户为该通知配置了小程序订阅模板，且顾客还有该通知的订阅授权（`wx_subscriptions.remaining > 0`）→ 用掉一次授权，`cgi-bin/message/subscribe/send`。临时失败时退还授权。
+  3. 都不行 → skipped（"顾客未关注公众号，也没有小程序订阅授权"）；顾客仍可在小程序消息页看到。
+- 成功记 `status=sent`、`delivered_via=mp|wxa`；临时失败（网络、系统繁忙、频率限制）重试，间隔 1、2、4 分钟，第 3 次仍失败记 failed；微信明确拒绝的错误直接 failed。
+- 模板字段在发送时按 payload 和预约当前的门店、宠物、服务、时间（门店时区）填写；thing 类字段截到 20 字、phrase 5 字、name 10 字、character_string 32 字。
+- **模板配置**：后台"第三方配置"里，公众号和小程序各自按通知（预约成功、到店提醒、疫苗到期）填写模板 ID 和字段对应（每行 `字段名={占位符}`），保存在 `tenant_integrations.extra` 的 `tpl.<code>` / `data.<code>`。
+- **公众号粉丝与顾客的对应**：两者 openid 不同，靠 UnionID（小程序和公众号须绑定同一微信开放平台账号）。小程序登录时 code2session 返回的 unionid 存在 `customers.wechat_unionid`；公众号粉丝存在 `wechat_mp_followers`（迁移 000009）：
+  - 服务器回调 `GET/POST /api/v1/wechat-mp/{商户编码}/events`：按商户填写的服务器令牌（`extra.server_token`）校验签名；关注事件查 `cgi-bin/user/info` 取 UnionID 并记录，取关事件标记取关。仅支持明文或兼容模式。
+  - 粉丝同步（每 12 小时，advisory lock 7241003）：`cgi-bin/user/get` 分页 + `user/info/batchget` 补全 UnionID，未再列出的标记取关。
+- **小程序订阅授权**：小程序提交预约时请求"预约成功、到店提醒"两个模板的授权，会员页可单独开启"疫苗到期"；同意的模板调用 `POST /wx/subscriptions` 记一次授权（每类最多累计 20 次）。
+- `appointment_confirmed` 同时写 inapp 和 wechat_mp 两条日志（与 §10.1 一致）。
+- 会员合并（§13 绑定手机号）时 UnionID 随 openid 一起转到到店会员。
+- access_token 统一走 `cgi-bin/stable_token`（不会使其他实例持有的 token 失效），按 AppID 缓存，被拒（40001/42001）时重取一次。
 
 ### 10.3 通道适配器接口（Go）
 ```go
