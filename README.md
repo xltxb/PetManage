@@ -8,7 +8,7 @@ PawPrint 是一个面向宠物店的经营管理 SaaS 重建项目。当前仓�
 
 ```text
 .
-├── admin/                  # Vue 3 + TypeScript 管理后台
+├── admin/                  # React 19 + TypeScript 管理后台
 ├── backend/                # Go + Gin + GORM 后端服务
 ├── docs/superpowers/       # 重建设计与阶段实施计划
 └── files/                  # 产品规格、OpenAPI、数据库 schema、seed、设计稿
@@ -36,7 +36,7 @@ model.go -> repo.go -> service.go -> handler.go -> router.go
 - `analytics`: 数据分析报表
 - `setting`: 系统设置读取和更新
 
-管理后台位于 `admin/`，使用 Vue 3、Vite、Pinia、Vue Router、Axios 和 Tailwind CSS。当前页面覆盖登录、仪表盘、预约、寄养、宠物、会员、库存、结算、数据分析和设置。
+管理后台位于 `admin/`，使用 React 19、TypeScript、Vite、React Router（`react-router`）、Zustand、Axios 和 Tailwind CSS v4，图标用 lucide-react。当前页面覆盖登录、仪表盘、预约、寄养、宠物、会员、库存、结算、门店与员工管理、数据分析和设置（含微信、短信等商户集成配置），另有独立登录的平台后台（`/platform`，商户开通与管理）。技术栈和目录细节见 `admin/README.md`。
 
 ## 技术栈
 
@@ -52,13 +52,14 @@ model.go -> repo.go -> service.go -> handler.go -> router.go
 
 前端：
 
-- Vue 3
+- React 19
 - TypeScript
 - Vite
-- Pinia
-- Vue Router
+- React Router（`react-router`）
+- Zustand
 - Axios
-- Tailwind CSS
+- Tailwind CSS v4
+- lucide-react
 
 ## 本地运行
 
