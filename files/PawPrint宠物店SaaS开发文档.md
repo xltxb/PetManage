@@ -133,7 +133,10 @@ admin/
 标题/名称: Noto Serif SC 600;
 正文: 系统字体（system-ui, PingFang SC, Microsoft YaHei, Noto Sans CJK SC 等）;
 数字/金额/编号/时间: JetBrains Mono 400/600（等宽数字 tabular-nums）;
-/* 圆角 */ 10 / 14 / 20 px   /* 间距基准 */ 18px 网格
+/* 圆角（admin/src/style.css） */
+卡片 16px（--radius-card）; 按钮/输入框/提示条/选择器 10px（--radius-control）;
+小按钮 8px; 侧边栏导航项 12px; 大头像 14px; 标签/状态徽标/开关 999px（胶囊形）;
+/* 间距基准 */ 18px 网格
 ```
 状态色映射：进行中/主操作=coral；已完成/健康/在住=pine；待办/寄养=honey；线上/退房=sky；提醒/风险=berry。
 
