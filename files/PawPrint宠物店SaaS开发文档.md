@@ -136,7 +136,9 @@ admin/
 /* 圆角（admin/src/style.css） */
 卡片 16px（--radius-card）; 按钮/输入框/提示条/选择器 10px（--radius-control）;
 小按钮 8px; 侧边栏导航项 12px; 大头像 14px; 标签/状态徽标/开关 999px（胶囊形）;
-/* 间距基准 */ 18px 网格
+/* 间距（Tailwind v4 默认间距单位 4px，未覆盖 --spacing） */
+页面内边距 左右 32px、上下 24px（px-8 py-6）; 卡片之间 20px（gap-5 / space-y-5）;
+卡片内边距 22px 24px（.kpi-card）; 卡片内元素之间 8–12px（gap-2 / gap-3 / space-y-3）;
 ```
 状态色映射：进行中/主操作=coral；已完成/健康/在住=pine；待办/寄养=honey；线上/退房=sky；提醒/风险=berry。
 
